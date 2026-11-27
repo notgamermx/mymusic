@@ -33,7 +33,8 @@ internal data class GitHubAssetDto(
 )
 
 class AppUpdater {
-    private val releaseApiUrl = "https://api.github.com/repos/mymusic-app/mymusic/releases/latest"
+    // Keep this endpoint pointed at the repository that actually owns the app.
+    private val releaseApiUrl = "https://api.github.com/repos/notgamermx/mymusic/releases/latest"
 
     private val client = HttpClient {
         install(ContentNegotiation) {
@@ -58,13 +59,12 @@ class AppUpdater {
                 )
             )
         } catch (e: Exception) {
-            // If no public release repo is configured/reachable, report current version cleanly without crashing
             Result.success(
                 UpdateInfo(
                     currentVersion = current,
                     latestVersion = current,
                     isUpdateAvailable = false,
-                    releaseNotes = "You are running the latest available build ($current).",
+                    releaseNotes = "Unable to check for updates: ${e.message ?: "network or release API error"}",
                     downloadUrl = null
                 )
             )
