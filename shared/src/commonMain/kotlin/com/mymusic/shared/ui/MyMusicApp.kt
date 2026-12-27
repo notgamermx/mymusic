@@ -54,6 +54,8 @@ private enum class MainNavTab(val label: String, val icon: ImageVector) {
 @Composable
 fun MyMusicApp() {
     val api = remember { AudiusApi() }
+    val pipedApi = remember { PipedApi() }
+    val catalog = remember { MusicCatalog(api, pipedApi) }
     val repository = remember { AppRepository() }
     val lyricsService = remember { LyricsService() }
     val importer = remember { LikedSongsImporter(api) }
@@ -148,6 +150,8 @@ fun MyMusicApp() {
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var playbackRequestId by remember { mutableStateOf(0) }
+    var recoveryAttempted by remember { mutableStateOf(false) }
 
     // Session & sleep timer ticker
     LaunchedEffect(Unit) {
@@ -201,9 +205,19 @@ fun MyMusicApp() {
         isLoadingLyrics = false
     }
 
+    suspend fun resolveTrackStreamUrl(track: Track, forceRefresh: Boolean = false): String =
+        if (track.source == "youtube_music") {
+            pipedApi.resolveAudioStreamUrl(track.id, forceRefresh)
+        } else {
+            track.streamUrl
+        }
+
     fun playTrack(track: Track, sourceQueue: List<Track> = trendingTracks, actor: String = "You") {
         errorMessage = null
         currentTrack = track
+        recoveryAttempted = false
+        playbackRequestId += 1
+        val requestId = playbackRequestId
         if (sourceQueue.isNotEmpty()) queue = sourceQueue
         sessionHistory = (listOf(SessionLogEntry(track, actor)) + sessionHistory).take(25)
 
@@ -212,12 +226,40 @@ fun MyMusicApp() {
         repository.saveListeningHistory(updatedHistory)
 
         val localEntry = downloads[track.id]
-        val playableSource = if (localEntry != null && PlatformServices.localFileExists(localEntry.localPath)) {
-            localEntry.localPath
-        } else {
-            track.streamUrl
+        player.stop()
+        scope.launch {
+            try {
+                val playableSource = if (localEntry != null && PlatformServices.localFileExists(localEntry.localPath)) {
+                    localEntry.localPath
+                } else {
+                    resolveTrackStreamUrl(track)
+                }
+                if (requestId == playbackRequestId) player.play(playableSource)
+            } catch (e: Exception) {
+                if (requestId == playbackRequestId) {
+                    statusBanner = "Could not play \"${track.title}\": ${e.message ?: "stream unavailable"}"
+                }
+            }
         }
-        player.play(playableSource)
+    }
+
+    LaunchedEffect(currentTrack?.id, playbackState.error) {
+        val failedTrack = currentTrack
+        if (failedTrack != null && playbackState.error != null && !recoveryAttempted) {
+            recoveryAttempted = true
+            val requestId = playbackRequestId
+            scope.launch {
+                try {
+                    val refreshedUrl = resolveTrackStreamUrl(
+                        failedTrack,
+                        forceRefresh = failedTrack.source == "youtube_music"
+                    )
+                    if (requestId == playbackRequestId) player.play(refreshedUrl)
+                } catch (e: Exception) {
+                    statusBanner = "Playback recovery failed: ${e.message ?: "stream unavailable"}"
+                }
+            }
+        }
     }
 
     fun playNext() {
@@ -260,12 +302,18 @@ fun MyMusicApp() {
 
         scope.launch {
             downloadProgressMap = downloadProgressMap + (track.id to 0.05f)
-            val result = PlatformServices.downloadFile(
-                url = track.streamUrl,
-                fileName = "${track.id}.mp3"
-            ) { progress ->
-                downloadProgressMap = downloadProgressMap + (track.id to progress)
-            }
+            val result = runCatching { resolveTrackStreamUrl(track, forceRefresh = true) }
+                .fold(
+                    onSuccess = { streamUrl ->
+                        PlatformServices.downloadFile(
+                            url = streamUrl,
+                            fileName = "${track.id}.mp3"
+                        ) { progress ->
+                            downloadProgressMap = downloadProgressMap + (track.id to progress)
+                        }
+                    },
+                    onFailure = { error -> Result.failure(error) }
+                )
             downloadProgressMap = downloadProgressMap - track.id
             result.onSuccess { path ->
                 downloads = downloads + (track.id to DownloadedTrackEntry(track, path))
@@ -334,7 +382,7 @@ fun MyMusicApp() {
                                 onToggleFavorite = { toggleFavorite(track) },
                                 onPlayPause = {
                                     if (playbackState.isPlaying) player.pause()
-                                    else if (playbackState.currentPositionMs > 0L) player.resume()
+                                    else if (playbackState.error == null && playbackState.currentPositionMs > 0L) player.resume()
                                     else playTrack(track, queue)
                                 }
                             )
@@ -446,7 +494,7 @@ fun MyMusicApp() {
                                             isLoading = true
                                             errorMessage = null
                                             try {
-                                                searchResults = api.searchTracksRanked(clean, 35)
+                                                searchResults = catalog.searchTracks(clean, 35)
                                             } catch (e: Exception) {
                                                 errorMessage = "Search failed: ${e.message}"
                                             } finally {
@@ -601,7 +649,7 @@ fun MyMusicApp() {
                         onToggleDownload = { toggleDownload(track) },
                         onPlayPause = {
                             if (playbackState.isPlaying) player.pause()
-                            else if (playbackState.currentPositionMs > 0L) player.resume()
+                            else if (playbackState.error == null && playbackState.currentPositionMs > 0L) player.resume()
                             else playTrack(track, queue)
                         },
                         onNext = ::playNext,
@@ -1232,7 +1280,7 @@ private fun ImprovedSearchScreen(
             }
         } else {
             Spacer(Modifier.height(12.dp))
-            val combined = results.originals + results.alternates
+            val combined = results.originals + results.alternates + results.youtubeMusic
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (results.originals.isNotEmpty()) {
                     item {
@@ -1258,6 +1306,25 @@ private fun ImprovedSearchScreen(
                         Text("Remixes, Covers & Live Versions", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     }
                     items(results.alternates, key = { "alt_${it.id}" }) { track ->
+                        StudioTrackRow(
+                            track = track,
+                            theme = theme,
+                            isCurrent = currentTrack?.id == track.id,
+                            isFavorite = favorites.any { it.id == track.id },
+                            isDownloaded = downloads.containsKey(track.id),
+                            downloadProgress = downloadProgressMap[track.id],
+                            onClick = { onPlayTrack(track, combined) },
+                            onToggleFavorite = { onToggleFavorite(track) },
+                            onToggleDownload = { onToggleDownload(track) }
+                        )
+                    }
+                }
+                if (results.youtubeMusic.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(6.dp))
+                        Text("YouTube Music", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                    }
+                    items(results.youtubeMusic, key = { "ytm_${it.id}" }) { track ->
                         StudioTrackRow(
                             track = track,
                             theme = theme,
