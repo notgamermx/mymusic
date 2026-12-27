@@ -44,7 +44,7 @@ internal data class InvidiousVideoResponse(
 internal data class InvidiousFormat(
     val url: String = "",
     val type: String = "",
-    val bitrate: String = "0"
+    val bitrate: Long = 0L
 )
 
 /**
@@ -133,7 +133,7 @@ class PipedApi {
                         client.get("$instance/api/v1/videos/$id").body()
                     val best = response.adaptiveFormats
                         .filter { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
-                        .maxByOrNull { it.bitrate.toIntOrNull() ?: 0 }
+                        .maxByOrNull { it.bitrate }
                     if (best != null) {
                         fallbackUrl = best.url
                         break
