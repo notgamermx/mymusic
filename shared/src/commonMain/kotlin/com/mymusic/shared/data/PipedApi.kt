@@ -47,6 +47,11 @@ internal data class InvidiousFormat(
     val bitrate: String = "0"
 )
 
+/**
+ * YouTube-compatible catalogue and stream resolver backed by public Piped /
+ * Invidious instances. These instances are community-operated and may be
+ * unavailable; callers should treat this provider as optional.
+ */
 class PipedApi {
     private val instances = listOf(
         "https://pipedapi.adminforge.de",
@@ -54,11 +59,11 @@ class PipedApi {
         "https://pipedapi.leptons.xyz",
         "https://pipedapi.kavin.rocks"
     )
-    private val audiusFallback = AudiusApi()
-    private var cachedTrending: List<Track>? = null
-    private val cachedSearches = mutableMapOf<String, List<Track>>()
-    private val cachedStreamUrls = mutableMapOf<String, String>()
-
+    private val invidiousInstances = listOf(
+        "https://inv.nadeko.net",
+        "https://invidious.nerdvpn.de",
+        "https://yt.artemislena.eu"
+    )
     private val client = HttpClient {
         install(ContentNegotiation) {
             json(Json {
@@ -68,66 +73,84 @@ class PipedApi {
         }
     }
 
-    suspend fun getTrendingMusic(): List<Track> {
-        cachedTrending?.let { if (it.isNotEmpty()) return it }
-        val result = searchMusic("top hits music")
-        if (result.isNotEmpty()) cachedTrending = result
-        return result
-    }
+    private data class CachedStream(val url: String, val expiresAtMs: Long)
 
-    suspend fun searchMusic(query: String): List<Track> {
+    private val cachedSearches = mutableMapOf<String, List<Track>>()
+    private val cachedStreamUrls = mutableMapOf<String, CachedStream>()
+
+    // Stream URLs can be signed and expire. Never retain them for the life of the app.
+    private val streamCacheTtlMs = 3 * 60 * 1000L
+
+    suspend fun searchMusic(query: String, limit: Int = 25): List<Track> {
         val key = query.trim().lowercase()
         if (key.isBlank()) return emptyList()
         cachedSearches[key]?.let { return it }
-        val result = try {
-            withFallback { baseUrl ->
-                val response: PipedSearchResponse = client.get("$baseUrl/search") {
-                    parameter("q", query)
-                    parameter("filter", "music_songs")
-                }.body()
-                response.items.mapNotNull { it.toTrackOrNull() }
-            }
-        } catch (_: Exception) {
-            audiusFallback.searchTracks(query, 25)
+
+        val result = withFallback { baseUrl ->
+            val response: PipedSearchResponse = client.get("$baseUrl/search") {
+                parameter("q", query.trim())
+                parameter("filter", "music_songs")
+            }.body()
+            response.items.mapNotNull { it.toTrackOrNull() }.take(limit)
         }
+
         if (result.isNotEmpty()) cachedSearches[key] = result
         return result
     }
 
-    suspend fun resolveAudioStreamUrl(videoId: String): String {
-        cachedStreamUrls[videoId]?.let { return it }
+    suspend fun resolveAudioStreamUrl(videoId: String, forceRefresh: Boolean = false): String {
+        val id = videoId.removePrefix("yt_")
+        require(id.isNotBlank()) { "YouTube video ID is missing" }
+
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            cachedStreamUrls[id]?.let { cached ->
+                if (cached.expiresAtMs > now) return cached.url
+                cachedStreamUrls.remove(id)
+            }
+        } else {
+            cachedStreamUrls.remove(id)
+        }
+
         val resolved = try {
             withFallback { baseUrl ->
-                val response: PipedStreamsResponse = client.get("$baseUrl/streams/$videoId").body()
+                val response: PipedStreamsResponse = client.get("$baseUrl/streams/$id").body()
                 val best = response.audioStreams
-                    .filter { it.url.isNotBlank() && it.mimeType.contains("mp4", ignoreCase = true) }
-                    .maxByOrNull { it.bitrate }
-                    ?: response.audioStreams.firstOrNull { it.url.isNotBlank() }
+                    .filter { it.url.isNotBlank() }
+                    .sortedWith(
+                        compareByDescending<PipedAudioStream> { it.mimeType.contains("audio/mp4", ignoreCase = true) }
+                            .thenByDescending { it.bitrate }
+                    )
+                    .firstOrNull()
                 best?.url ?: error("No audio stream found")
             }
-        } catch (_: Exception) {
-            val invidiousInstances = listOf(
-                "https://inv.nadeko.net",
-                "https://invidious.nerdvpn.de",
-                "https://yt.artemislena.eu"
-            )
-            var lastErr: Exception? = null
-            for (inv in invidiousInstances) {
+        } catch (pipedError: Exception) {
+            var lastError: Exception = pipedError
+            var fallbackUrl: String? = null
+            for (instance in invidiousInstances) {
                 try {
-                    val res: InvidiousVideoResponse = client.get("$inv/api/v1/videos/$videoId").body()
-                    val best = res.adaptiveFormats
-                        .filter { it.url.isNotBlank() && it.type.contains("audio/mp4", ignoreCase = true) }
+                    val response: InvidiousVideoResponse =
+                        client.get("$instance/api/v1/videos/$id").body()
+                    val best = response.adaptiveFormats
+                        .filter { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
                         .maxByOrNull { it.bitrate.toIntOrNull() ?: 0 }
-                        ?: res.adaptiveFormats.firstOrNull { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
-                    if (best != null) return best.url
-                } catch (e: Exception) {
-                    lastErr = e
+                    if (best != null) {
+                        fallbackUrl = best.url
+                        break
+                    }
+                } catch (error: Exception) {
+                    lastError = error
                 }
             }
-            throw lastErr ?: IllegalStateException("No audio stream available")
+            fallbackUrl ?: throw lastError
         }
-        cachedStreamUrls[videoId] = resolved
+
+        cachedStreamUrls[id] = CachedStream(resolved, now + streamCacheTtlMs)
         return resolved
+    }
+
+    fun invalidateStreamUrl(videoId: String) {
+        cachedStreamUrls.remove(videoId.removePrefix("yt_"))
     }
 
     private suspend fun <T> withFallback(block: suspend (String) -> T): T {
@@ -135,24 +158,28 @@ class PipedApi {
         for (instance in instances) {
             try {
                 return block(instance)
-            } catch (e: Exception) {
-                lastError = e
+            } catch (error: Exception) {
+                lastError = error
             }
         }
         throw lastError ?: IllegalStateException("All Piped instances failed")
     }
 
     private fun PipedStreamItem.toTrackOrNull(): Track? {
-        val videoId = url.substringAfter("v=", "").substringBefore("&")
-        if (videoId.isBlank()) return null
+        val videoId = Regex("(?:v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
+            .find(url)?.groupValues?.getOrNull(1)
+            ?: url.substringAfterLast("/").takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+            ?: return null
+
         return Track(
-            id = videoId,
+            id = "yt_$videoId",
             title = title,
             artist = uploaderName,
             durationSeconds = duration,
             genre = "YouTube Music",
             artworkUrl = thumbnail,
-            streamUrl = "" // Resolved on-demand via resolveAudioStreamUrl(id)
+            streamUrl = "",
+            provider = "youtube"
         )
     }
 }
