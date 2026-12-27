@@ -53,14 +53,6 @@ jobs:
           cp androidApp/build/outputs/apk/debug/*.apk "release-assets/MyMusic-${RELEASE_TAG}-android.apk"
           ls -lh release-assets/
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MyMusic-Android-APK
-          path: release-assets/*.apk
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Upload APK for publishing
         uses: actions/upload-artifact@v4
         with:
