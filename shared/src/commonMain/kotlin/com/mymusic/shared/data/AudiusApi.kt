@@ -10,7 +10,8 @@ import kotlinx.serialization.json.Json
 
 data class SearchResultsGroup(
     val originals: List<Track>,
-    val alternates: List<Track>
+    val alternates: List<Track>,
+    val youtubeMusic: List<Track> = emptyList()
 )
 
 class AudiusApi {
