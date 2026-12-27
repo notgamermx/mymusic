@@ -11,7 +11,9 @@ data class Track(
     val durationSeconds: Int,
     val genre: String = "",
     val artworkUrl: String? = null,
-    val streamUrl: String
+    val streamUrl: String,
+    // Defaults to Audius so existing saved library JSON remains readable.
+    val source: String = "audius"
 )
 
 @Serializable
