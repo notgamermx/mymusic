@@ -8,6 +8,9 @@ import io.ktor.client.request.parameter
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+import kotlin.time.Duration.Companion.minutes
 
 @Serializable
 internal data class PipedSearchResponse(
@@ -73,13 +76,13 @@ class PipedApi {
         }
     }
 
-    private data class CachedStream(val url: String, val expiresAtMs: Long)
+    private data class CachedStream(val url: String, val cachedAt: TimeMark)
 
     private val cachedSearches = mutableMapOf<String, List<Track>>()
     private val cachedStreamUrls = mutableMapOf<String, CachedStream>()
 
     // Stream URLs can be signed and expire. Never retain them for the life of the app.
-    private val streamCacheTtlMs = 3 * 60 * 1000L
+    private val streamCacheTtl = 3.minutes
 
     suspend fun searchMusic(query: String, limit: Int = 25): List<Track> {
         val key = query.trim().lowercase()
@@ -102,10 +105,9 @@ class PipedApi {
         val id = videoId.removePrefix("yt_")
         require(id.isNotBlank()) { "YouTube video ID is missing" }
 
-        val now = System.currentTimeMillis()
         if (!forceRefresh) {
             cachedStreamUrls[id]?.let { cached ->
-                if (cached.expiresAtMs > now) return cached.url
+                if (cached.cachedAt.elapsedNow() < streamCacheTtl) return cached.url
                 cachedStreamUrls.remove(id)
             }
         } else {
@@ -145,7 +147,7 @@ class PipedApi {
             fallbackUrl ?: throw lastError
         }
 
-        cachedStreamUrls[id] = CachedStream(resolved, now + streamCacheTtlMs)
+        cachedStreamUrls[id] = CachedStream(resolved, TimeSource.Monotonic.markNow())
         return resolved
     }
 
