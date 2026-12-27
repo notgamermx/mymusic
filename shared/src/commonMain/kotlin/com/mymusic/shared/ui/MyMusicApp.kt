@@ -62,28 +62,6 @@ fun MyMusicApp() {
     val player = remember { AudioPlayer() }
     val playbackState by player.state.collectAsState()
 
-    LaunchedEffect(playbackState.error, currentTrack?.id) {
-        val failedTrack = currentTrack
-        if (playbackState.error != null &&
-            failedTrack?.provider == "youtube" &&
-            autoRefreshedTrackId != failedTrack.id
-        ) {
-            autoRefreshedTrackId = failedTrack.id
-            val requestId = playbackRequestId
-            val videoId = failedTrack.id.removePrefix("yt_")
-            youtubeApi.invalidateStreamUrl(videoId)
-            runCatching { youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true) }
-                .onSuccess { freshUrl ->
-                    if (requestId == playbackRequestId) player.play(freshUrl)
-                }
-                .onFailure { refreshError ->
-                    if (requestId == playbackRequestId) {
-                        errorMessage = "Playback failed after refreshing the stream: ${refreshError.message}"
-                        statusBanner = errorMessage
-                    }
-                }
-        }
-    }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
@@ -174,6 +152,29 @@ fun MyMusicApp() {
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(playbackState.error, currentTrack?.id) {
+        val failedTrack = currentTrack
+        if (playbackState.error != null &&
+            failedTrack?.provider == "youtube" &&
+            autoRefreshedTrackId != failedTrack.id
+        ) {
+            autoRefreshedTrackId = failedTrack.id
+            val requestId = playbackRequestId
+            val videoId = failedTrack.id.removePrefix("yt_")
+            youtubeApi.invalidateStreamUrl(videoId)
+            runCatching { youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true) }
+                .onSuccess { freshUrl ->
+                    if (requestId == playbackRequestId) player.play(freshUrl)
+                }
+                .onFailure { refreshError ->
+                    if (requestId == playbackRequestId) {
+                        errorMessage = "Playback failed after refreshing the stream: ${refreshError.message}"
+                        statusBanner = errorMessage
+                    }
+                }
+        }
+    }
 
     // Session & sleep timer ticker
     LaunchedEffect(Unit) {
