@@ -23,6 +23,11 @@ kotlin {
 
     sourceSets {
         val desktopMain by getting
+        val commonTest by getting {
+            dependencies {
+                implementation(kotlin("test"))
+            }
+        }
 
         commonMain.dependencies {
             implementation(compose.runtime)

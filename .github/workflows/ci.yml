@@ -34,6 +34,12 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      - name: Verify GPL license file
+        run: test -s LICENSE
+
+      - name: Run shared tests
+        run: ./gradlew :shared:allTests --no-daemon
+
       - name: Build Android APK
         run: ./gradlew :androidApp:assembleDebug --no-daemon
 
