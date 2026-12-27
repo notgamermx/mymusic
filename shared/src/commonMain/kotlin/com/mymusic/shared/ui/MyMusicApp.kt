@@ -308,19 +308,32 @@ fun MyMusicApp() {
 
         scope.launch {
             downloadProgressMap = downloadProgressMap + (track.id to 0.05f)
-            val result = try {
-                val downloadUrl = if (track.provider == "youtube") {
-                    youtubeApi.resolveAudioStreamUrl(track.id.removePrefix("yt_"))
+            val result: Result<String> = try {
+                val videoId = track.id.removePrefix("yt_")
+                if (track.provider == "youtube") youtubeApi.invalidateStreamUrl(videoId)
+                var downloadUrl = if (track.provider == "youtube") {
+                    youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true)
                 } else {
                     track.streamUrl
                 }
                 require(downloadUrl.isNotBlank()) { "No download URL is available" }
-                PlatformServices.downloadFile(
+                var attempt = PlatformServices.downloadFile(
                     url = downloadUrl,
                     fileName = "${track.id}.mp3"
                 ) { progress ->
                     downloadProgressMap = downloadProgressMap + (track.id to progress)
                 }
+                if (attempt.isFailure && track.provider == "youtube") {
+                    youtubeApi.invalidateStreamUrl(videoId)
+                    downloadUrl = youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true)
+                    attempt = PlatformServices.downloadFile(
+                        url = downloadUrl,
+                        fileName = "${track.id}.mp3"
+                    ) { progress ->
+                        downloadProgressMap = downloadProgressMap + (track.id to progress)
+                    }
+                }
+                attempt
             } catch (error: Exception) {
                 Result.failure(error)
             }
