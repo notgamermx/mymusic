@@ -55,6 +55,7 @@ private enum class MainNavTab(val label: String, val icon: ImageVector) {
 fun MyMusicApp() {
     val api = remember { AudiusApi() }
     val youtubeApi = remember { PipedApi() }
+    val catalog = remember { MusicCatalog(api, youtubeApi) }
     val repository = remember { AppRepository() }
     val lyricsService = remember { LyricsService() }
     val importer = remember { LikedSongsImporter(api) }
@@ -230,6 +231,13 @@ fun MyMusicApp() {
         isLoadingLyrics = false
     }
 
+    suspend fun resolveTrackStreamUrl(track: Track, forceRefresh: Boolean = false): String =
+        if (track.provider == "youtube") {
+            youtubeApi.resolveAudioStreamUrl(track.id, forceRefresh)
+        } else {
+            track.streamUrl
+        }
+
     fun playTrack(track: Track, sourceQueue: List<Track> = trendingTracks, actor: String = "You") {
         errorMessage = null
         currentTrack = track
@@ -244,29 +252,20 @@ fun MyMusicApp() {
         repository.saveListeningHistory(updatedHistory)
 
         val localEntry = downloads[track.id]
-        if (localEntry != null && PlatformServices.localFileExists(localEntry.localPath)) {
-            player.play(localEntry.localPath)
-        } else if (track.provider == "youtube") {
-            player.stop()
-            scope.launch {
-                val videoId = track.id.removePrefix("yt_")
-                youtubeApi.invalidateStreamUrl(videoId)
-                runCatching { youtubeApi.resolveAudioStreamUrl(videoId) }
-                    .onSuccess { url ->
-                        if (requestId == playbackRequestId) player.play(url)
-                    }
-                    .onFailure { error ->
-                        if (requestId == playbackRequestId) {
-                            errorMessage = "Could not resolve this YouTube stream: ${error.message}"
-                            statusBanner = errorMessage
-                        }
-                    }
+        player.stop()
+        scope.launch {
+            try {
+                val playableSource = if (localEntry != null && PlatformServices.localFileExists(localEntry.localPath)) {
+                    localEntry.localPath
+                } else {
+                    resolveTrackStreamUrl(track)
+                }
+                if (requestId == playbackRequestId) player.play(playableSource)
+            } catch (e: Exception) {
+                if (requestId == playbackRequestId) {
+                    statusBanner = "Could not play \"${track.title}\": ${e.message ?: "stream unavailable"}"
+                }
             }
-        } else if (track.streamUrl.isNotBlank()) {
-            player.play(track.streamUrl)
-        } else {
-            errorMessage = "This track does not have a playable stream URL"
-            statusBanner = errorMessage
         }
     }
 
@@ -312,12 +311,7 @@ fun MyMusicApp() {
             downloadProgressMap = downloadProgressMap + (track.id to 0.05f)
             val result: Result<String> = try {
                 val videoId = track.id.removePrefix("yt_")
-                if (track.provider == "youtube") youtubeApi.invalidateStreamUrl(videoId)
-                var downloadUrl = if (track.provider == "youtube") {
-                    youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true)
-                } else {
-                    track.streamUrl
-                }
+                var downloadUrl = resolveTrackStreamUrl(track, forceRefresh = true)
                 require(downloadUrl.isNotBlank()) { "No download URL is available" }
                 var attempt = PlatformServices.downloadFile(
                     url = downloadUrl,
@@ -519,23 +513,7 @@ fun MyMusicApp() {
                                             isLoading = true
                                             errorMessage = null
                                             try {
-                                                val audiusResult = runCatching { api.searchTracksRanked(clean, 35) }
-                                                val youtubeResult = runCatching { youtubeApi.searchMusic(clean, 25) }
-                                                if (audiusResult.isFailure && youtubeResult.isFailure) {
-                                                    throw IllegalStateException(
-                                                        "Audius and YouTube sources are unavailable",
-                                                        audiusResult.exceptionOrNull()
-                                                    )
-                                                }
-                                                val audiusTracks = audiusResult.getOrElse { SearchResultsGroup(emptyList(), emptyList()) }
-                                                val youtubeTracks = youtubeResult.getOrElse { emptyList() }
-                                                searchResults = SearchResultsGroup(
-                                                    originals = audiusTracks.originals + youtubeTracks,
-                                                    alternates = audiusTracks.alternates
-                                                )
-                                                if (youtubeResult.isFailure) {
-                                                    statusBanner = "YouTube search is temporarily unavailable; showing Audius results."
-                                                }
+                                                searchResults = catalog.searchTracks(clean, 35)
                                             } catch (e: Exception) {
                                                 errorMessage = "Search failed: ${e.message}"
                                             } finally {
@@ -690,7 +668,7 @@ fun MyMusicApp() {
                         onToggleDownload = { toggleDownload(track) },
                         onPlayPause = {
                             if (playbackState.isPlaying) player.pause()
-                            else if (playbackState.currentPositionMs > 0L) player.resume()
+                            else if (playbackState.error == null && playbackState.currentPositionMs > 0L) player.resume()
                             else playTrack(track, queue)
                         },
                         onNext = ::playNext,
@@ -1321,7 +1299,7 @@ private fun ImprovedSearchScreen(
             }
         } else {
             Spacer(Modifier.height(12.dp))
-            val combined = results.originals + results.alternates
+            val combined = results.originals + results.alternates + results.youtubeMusic
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (results.originals.isNotEmpty()) {
                     item {
@@ -1347,6 +1325,25 @@ private fun ImprovedSearchScreen(
                         Text("Remixes, Covers & Live Versions", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     }
                     items(results.alternates, key = { "alt_${it.id}" }) { track ->
+                        StudioTrackRow(
+                            track = track,
+                            theme = theme,
+                            isCurrent = currentTrack?.id == track.id,
+                            isFavorite = favorites.any { it.id == track.id },
+                            isDownloaded = downloads.containsKey(track.id),
+                            downloadProgress = downloadProgressMap[track.id],
+                            onClick = { onPlayTrack(track, combined) },
+                            onToggleFavorite = { onToggleFavorite(track) },
+                            onToggleDownload = { onToggleDownload(track) }
+                        )
+                    }
+                }
+                if (results.youtubeMusic.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(6.dp))
+                        Text("YouTube Music", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                    }
+                    items(results.youtubeMusic, key = { "ytm_${it.id}" }) { track ->
                         StudioTrackRow(
                             track = track,
                             theme = theme,

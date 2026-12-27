@@ -114,5 +114,5 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: MyMusic ${{ github.event.inputs.tag || github.ref_name }}
           generate_release_notes: true
+          files: release-assets/**/*
           fail_on_unmatched_files: true
-          files: release-assets/*

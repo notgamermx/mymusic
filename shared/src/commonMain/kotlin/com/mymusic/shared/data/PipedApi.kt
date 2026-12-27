@@ -8,9 +8,6 @@ import io.ktor.client.request.parameter
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
-import kotlin.time.Duration.Companion.minutes
 
 @Serializable
 internal data class PipedSearchResponse(
@@ -67,6 +64,9 @@ class PipedApi {
         "https://invidious.nerdvpn.de",
         "https://yt.artemislena.eu"
     )
+    private val streamUrlCache = StreamUrlCache(ttlMillis = 90_000L)
+    private val cachedSearches = mutableMapOf<Pair<String, Int>, List<Track>>()
+    private var cachedTrending: List<Track>? = null
     private val client = HttpClient {
         install(ContentNegotiation) {
             json(Json {
@@ -76,22 +76,22 @@ class PipedApi {
         }
     }
 
-    private data class CachedStream(val url: String, val cachedAt: TimeMark)
-
-    private val cachedSearches = mutableMapOf<String, List<Track>>()
-    private val cachedStreamUrls = mutableMapOf<String, CachedStream>()
-
-    // Stream URLs can be signed and expire. Never retain them for the life of the app.
-    private val streamCacheTtl = 3.minutes
+    suspend fun getTrendingMusic(): List<Track> {
+        cachedTrending?.takeIf { it.isNotEmpty() }?.let { return it }
+        return searchMusic("top hits music").also {
+            if (it.isNotEmpty()) cachedTrending = it
+        }
+    }
 
     suspend fun searchMusic(query: String, limit: Int = 25): List<Track> {
-        val key = query.trim().lowercase()
-        if (key.isBlank()) return emptyList()
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return emptyList()
+        val key = cleanQuery.lowercase() to limit
         cachedSearches[key]?.let { return it }
 
         val result = withFallback { baseUrl ->
             val response: PipedSearchResponse = client.get("$baseUrl/search") {
-                parameter("q", query.trim())
+                parameter("q", cleanQuery)
                 parameter("filter", "music_songs")
             }.body()
             response.items.mapNotNull { it.toTrackOrNull() }.take(limit)
@@ -101,58 +101,59 @@ class PipedApi {
         return result
     }
 
-    suspend fun resolveAudioStreamUrl(videoId: String, forceRefresh: Boolean = false): String {
-        val id = videoId.removePrefix("yt_")
-        require(id.isNotBlank()) { "YouTube video ID is missing" }
+    /**
+     * Resolve immediately before playback. The short TTL deliberately avoids
+     * retaining signed URLs across app restarts or long listening sessions.
+     */
+    suspend fun resolveAudioStreamUrl(trackId: String, forceRefresh: Boolean = false): String {
+        val videoId = trackId.removePrefix("yt_")
+        require(videoId.isNotBlank()) { "A YouTube video ID is required" }
+        if (!forceRefresh) streamUrlCache.get(videoId)?.let { return it }
 
-        if (!forceRefresh) {
-            cachedStreamUrls[id]?.let { cached ->
-                if (cached.cachedAt.elapsedNow() < streamCacheTtl) return cached.url
-                cachedStreamUrls.remove(id)
+        var lastError: Exception? = null
+        var resolved: String? = null
+
+        try {
+            resolved = withFallback { baseUrl ->
+                val response: PipedStreamsResponse =
+                    client.get("$baseUrl/streams/$videoId").body()
+                response.audioStreams
+                    .filter { it.url.isNotBlank() && it.mimeType.contains("audio", ignoreCase = true) }
+                    .maxWithOrNull(
+                        compareBy<PipedAudioStream> { it.mimeType.contains("audio/mp4", ignoreCase = true) }
+                            .thenBy { it.bitrate }
+                    )
+                    ?.url
+                    ?: error("No audio stream found")
             }
-        } else {
-            cachedStreamUrls.remove(id)
+        } catch (error: Exception) {
+            lastError = error
         }
 
-        val resolved = try {
-            withFallback { baseUrl ->
-                val response: PipedStreamsResponse = client.get("$baseUrl/streams/$id").body()
-                val best = response.audioStreams
-                    .filter { it.url.isNotBlank() }
-                    .sortedWith(
-                        compareByDescending<PipedAudioStream> { it.mimeType.contains("audio/mp4", ignoreCase = true) }
-                            .thenByDescending { it.bitrate }
-                    )
-                    .firstOrNull()
-                best?.url ?: error("No audio stream found")
-            }
-        } catch (pipedError: Exception) {
-            var lastError: Exception = pipedError
-            var fallbackUrl: String? = null
+        if (resolved == null) {
             for (instance in invidiousInstances) {
                 try {
                     val response: InvidiousVideoResponse =
-                        client.get("$instance/api/v1/videos/$id").body()
-                    val best = response.adaptiveFormats
+                        client.get("$instance/api/v1/videos/$videoId").body()
+                    resolved = response.adaptiveFormats
                         .filter { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
                         .maxByOrNull { it.bitrate }
-                    if (best != null) {
-                        fallbackUrl = best.url
-                        break
-                    }
+                        ?.url
+                    if (resolved != null) break
                 } catch (error: Exception) {
                     lastError = error
                 }
             }
-            fallbackUrl ?: throw lastError
         }
 
-        cachedStreamUrls[id] = CachedStream(resolved, TimeSource.Monotonic.markNow())
-        return resolved
+        val streamUrl = resolved ?: throw lastError
+            ?: IllegalStateException("No YouTube audio stream is currently available")
+        streamUrlCache.put(videoId, streamUrl)
+        return streamUrl
     }
 
     fun invalidateStreamUrl(videoId: String) {
-        cachedStreamUrls.remove(videoId.removePrefix("yt_"))
+        streamUrlCache.invalidate(videoId.removePrefix("yt_"))
     }
 
     private suspend fun <T> withFallback(block: suspend (String) -> T): T {
