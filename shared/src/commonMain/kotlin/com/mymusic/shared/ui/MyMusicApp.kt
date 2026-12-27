@@ -173,6 +173,8 @@ fun MyMusicApp() {
                         statusBanner = errorMessage
                     }
                 }
+        } else if (playbackState.error != null) {
+            statusBanner = "Playback error: ${playbackState.error}"
         }
     }
 
