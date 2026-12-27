@@ -23,6 +23,11 @@ kotlin {
 
     sourceSets {
         val desktopMain by getting
+        val commonTest by getting {
+            dependencies {
+                implementation(kotlin("test"))
+            }
+        }
 
         commonMain.dependencies {
             implementation(compose.runtime)
@@ -40,6 +45,7 @@ kotlin {
         }
 
         androidMain.dependencies {
+            implementation("androidx.media3:media3-exoplayer:1.5.1")
             implementation(libs.ktor.client.okhttp)
             implementation("androidx.core:core-ktx:1.15.0")
         }
