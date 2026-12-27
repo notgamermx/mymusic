@@ -56,7 +56,7 @@ jobs:
           PATCH="${BASH_REMATCH[3]}"
           VERSION_CODE=$((10#$MAJOR * 1000000 + 10#$MINOR * 1000 + 10#$PATCH))
 
-          if (( VERSION_CODE < 1 || VERSION_CODE > 2100000000 )); then
+          if (( MINOR > 999 || PATCH > 999 || VERSION_CODE < 1 || VERSION_CODE > 2100000000 )); then
             echo "Calculated Android versionCode is outside the supported range." >&2
             exit 1
           fi
