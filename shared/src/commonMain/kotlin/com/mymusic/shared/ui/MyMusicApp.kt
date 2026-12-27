@@ -61,6 +61,29 @@ fun MyMusicApp() {
     val updater = remember { AppUpdater() }
     val player = remember { AudioPlayer() }
     val playbackState by player.state.collectAsState()
+
+    LaunchedEffect(playbackState.error, currentTrack?.id) {
+        val failedTrack = currentTrack
+        if (playbackState.error != null &&
+            failedTrack?.provider == "youtube" &&
+            autoRefreshedTrackId != failedTrack.id
+        ) {
+            autoRefreshedTrackId = failedTrack.id
+            val requestId = playbackRequestId
+            val videoId = failedTrack.id.removePrefix("yt_")
+            youtubeApi.invalidateStreamUrl(videoId)
+            runCatching { youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true) }
+                .onSuccess { freshUrl ->
+                    if (requestId == playbackRequestId) player.play(freshUrl)
+                }
+                .onFailure { refreshError ->
+                    if (requestId == playbackRequestId) {
+                        errorMessage = "Playback failed after refreshing the stream: ${refreshError.message}"
+                        statusBanner = errorMessage
+                    }
+                }
+        }
+    }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
@@ -104,6 +127,7 @@ fun MyMusicApp() {
     // Player & Queue State
     var currentTrack by remember { mutableStateOf<Track?>(null) }
     var playbackRequestId by remember { mutableStateOf(0) }
+    var autoRefreshedTrackId by remember { mutableStateOf<String?>(null) }
     var queue by remember { mutableStateOf<List<Track>>(emptyList()) }
     var isShuffle by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableStateOf("all") }
@@ -208,6 +232,7 @@ fun MyMusicApp() {
         currentTrack = track
         playbackRequestId += 1
         val requestId = playbackRequestId
+        autoRefreshedTrackId = null
         if (sourceQueue.isNotEmpty()) queue = sourceQueue
         sessionHistory = (listOf(SessionLogEntry(track, actor)) + sessionHistory).take(25)
 
