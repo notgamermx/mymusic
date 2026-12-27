@@ -44,12 +44,13 @@ internal data class InvidiousVideoResponse(
 internal data class InvidiousFormat(
     val url: String = "",
     val type: String = "",
-    val bitrate: String = "0"
+    val bitrate: Long = 0L
 )
 
 /**
- * YouTube Music search and stream resolver using public Piped/Invidious
- * instances. Stream URLs are temporary and are never persisted in Track.
+ * YouTube-compatible catalogue and stream resolver backed by public Piped /
+ * Invidious instances. These instances are community-operated and may be
+ * unavailable; callers should treat this provider as optional.
  */
 class PipedApi {
     private val instances = listOf(
@@ -64,9 +65,8 @@ class PipedApi {
         "https://yt.artemislena.eu"
     )
     private val streamUrlCache = StreamUrlCache(ttlMillis = 90_000L)
-    private val cachedSearches = mutableMapOf<String, List<Track>>()
+    private val cachedSearches = mutableMapOf<Pair<String, Int>, List<Track>>()
     private var cachedTrending: List<Track>? = null
-
     private val client = HttpClient {
         install(ContentNegotiation) {
             json(Json {
@@ -83,10 +83,10 @@ class PipedApi {
         }
     }
 
-    suspend fun searchMusic(query: String): List<Track> {
+    suspend fun searchMusic(query: String, limit: Int = 25): List<Track> {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return emptyList()
-        val key = cleanQuery.lowercase()
+        val key = cleanQuery.lowercase() to limit
         cachedSearches[key]?.let { return it }
 
         val result = withFallback { baseUrl ->
@@ -94,8 +94,9 @@ class PipedApi {
                 parameter("q", cleanQuery)
                 parameter("filter", "music_songs")
             }.body()
-            response.items.mapNotNull { it.toTrackOrNull() }
+            response.items.mapNotNull { it.toTrackOrNull() }.take(limit)
         }
+
         if (result.isNotEmpty()) cachedSearches[key] = result
         return result
     }
@@ -105,7 +106,7 @@ class PipedApi {
      * retaining signed URLs across app restarts or long listening sessions.
      */
     suspend fun resolveAudioStreamUrl(trackId: String, forceRefresh: Boolean = false): String {
-        val videoId = trackId.removePrefix("ytm:")
+        val videoId = trackId.removePrefix("yt_")
         require(videoId.isNotBlank()) { "A YouTube video ID is required" }
         if (!forceRefresh) streamUrlCache.get(videoId)?.let { return it }
 
@@ -118,7 +119,10 @@ class PipedApi {
                     client.get("$baseUrl/streams/$videoId").body()
                 response.audioStreams
                     .filter { it.url.isNotBlank() && it.mimeType.contains("audio", ignoreCase = true) }
-                    .maxByOrNull { it.bitrate }
+                    .maxWithOrNull(
+                        compareBy<PipedAudioStream> { it.mimeType.contains("audio/mp4", ignoreCase = true) }
+                            .thenBy { it.bitrate }
+                    )
                     ?.url
                     ?: error("No audio stream found")
             }
@@ -133,7 +137,7 @@ class PipedApi {
                         client.get("$instance/api/v1/videos/$videoId").body()
                     resolved = response.adaptiveFormats
                         .filter { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
-                        .maxByOrNull { it.bitrate.toIntOrNull() ?: 0 }
+                        .maxByOrNull { it.bitrate }
                         ?.url
                     if (resolved != null) break
                 } catch (error: Exception) {
@@ -148,8 +152,8 @@ class PipedApi {
         return streamUrl
     }
 
-    fun invalidateStreamUrl(trackId: String) {
-        streamUrlCache.invalidate(trackId.removePrefix("ytm:"))
+    fun invalidateStreamUrl(videoId: String) {
+        streamUrlCache.invalidate(videoId.removePrefix("yt_"))
     }
 
     private suspend fun <T> withFallback(block: suspend (String) -> T): T {
@@ -165,17 +169,20 @@ class PipedApi {
     }
 
     private fun PipedStreamItem.toTrackOrNull(): Track? {
-        val videoId = url.substringAfter("v=", "").substringBefore("&")
-        if (videoId.isBlank()) return null
+        val videoId = Regex("(?:v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
+            .find(url)?.groupValues?.getOrNull(1)
+            ?: url.substringAfterLast("/").takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+            ?: return null
+
         return Track(
-            id = "ytm:$videoId",
+            id = "yt_$videoId",
             title = title,
             artist = uploaderName,
             durationSeconds = duration,
             genre = "YouTube Music",
             artworkUrl = thumbnail,
             streamUrl = "",
-            source = "youtube_music"
+            provider = "youtube"
         )
     }
 }
