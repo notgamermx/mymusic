@@ -22,40 +22,54 @@ actual class AudioPlayer {
     actual fun play(url: String) {
         stop()
         _state.value = PlaybackState(isLoading = true)
+
+        val player = MediaPlayer()
+        mediaPlayer = player
+
         try {
-            mediaPlayer = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                setDataSource(url)
-                setOnPreparedListener { mp ->
-                    mp.start()
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .build()
+            )
+            player.setDataSource(url)
+            player.setOnPreparedListener { preparedPlayer ->
+                // Ignore callbacks from a player that has already been replaced.
+                if (mediaPlayer !== preparedPlayer) {
+                    safelyRelease(preparedPlayer)
+                    return@setOnPreparedListener
+                }
+
+                try {
+                    preparedPlayer.start()
                     _state.value = PlaybackState(
                         isPlaying = true,
-                        currentPositionMs = mp.currentPosition.toLong(),
-                        durationMs = mp.duration.toLong().coerceAtLeast(0L)
+                        currentPositionMs = preparedPlayer.currentPosition.toLong(),
+                        durationMs = preparedPlayer.duration.toLong().coerceAtLeast(0L)
                     )
                     startPositionTicker()
+                } catch (e: Exception) {
+                    handlePlaybackFailure(preparedPlayer, e.message ?: "Failed to start playback")
                 }
-                setOnCompletionListener {
+            }
+            player.setOnCompletionListener { completedPlayer ->
+                if (mediaPlayer === completedPlayer) {
                     positionJob?.cancel()
                     _state.value = _state.value.copy(
                         isPlaying = false,
+                        isLoading = false,
                         currentPositionMs = _state.value.durationMs
                     )
                 }
-                setOnErrorListener { _, what, extra ->
-                    positionJob?.cancel()
-                    _state.value = PlaybackState(error = "Playback error ($what, $extra)")
-                    true
-                }
-                prepareAsync()
             }
+            player.setOnErrorListener { failedPlayer, what, extra ->
+                handlePlaybackFailure(failedPlayer, "Playback error ($what, $extra)")
+                true
+            }
+            player.prepareAsync()
         } catch (e: Exception) {
-            _state.value = PlaybackState(error = e.message ?: "Failed to start playback")
+            handlePlaybackFailure(player, e.message ?: "Failed to prepare playback")
         }
     }
 
@@ -64,58 +78,86 @@ actual class AudioPlayer {
         positionJob = scope.launch {
             while (true) {
                 delay(400)
-                val mp = mediaPlayer ?: break
+                val player = mediaPlayer ?: break
                 try {
-                    if (mp.isPlaying) {
+                    if (player.isPlaying) {
                         _state.value = _state.value.copy(
-                            currentPositionMs = mp.currentPosition.toLong(),
-                            durationMs = mp.duration.toLong().coerceAtLeast(0L)
+                            currentPositionMs = player.currentPosition.toLong(),
+                            durationMs = player.duration.toLong().coerceAtLeast(0L)
                         )
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    handlePlaybackFailure(player, e.message ?: "Playback position update failed")
                     break
                 }
             }
         }
     }
 
-    actual fun pause() {
-        mediaPlayer?.takeIf { it.isPlaying }?.pause()
+    private fun handlePlaybackFailure(player: MediaPlayer, message: String) {
+        if (mediaPlayer !== player) {
+            safelyRelease(player)
+            return
+        }
+
         positionJob?.cancel()
-        _state.value = _state.value.copy(isPlaying = false)
+        positionJob = null
+        mediaPlayer = null
+        safelyRelease(player)
+
+        // Reset the position so the UI retries the track from its source URL
+        // instead of calling start() on a MediaPlayer in the Error state.
+        _state.value = PlaybackState(error = message)
+    }
+
+    private fun safelyRelease(player: MediaPlayer) {
+        try {
+            player.release()
+        } catch (_: Exception) {
+            // The player may already have been released by the platform.
+        }
+    }
+
+    actual fun pause() {
+        val player = mediaPlayer ?: return
+        try {
+            if (player.isPlaying) player.pause()
+            positionJob?.cancel()
+            _state.value = _state.value.copy(isPlaying = false)
+        } catch (e: Exception) {
+            handlePlaybackFailure(player, e.message ?: "Failed to pause playback")
+        }
     }
 
     actual fun resume() {
-        mediaPlayer?.let {
-            it.start()
-            _state.value = _state.value.copy(isPlaying = true)
+        val player = mediaPlayer ?: return
+        try {
+            player.start()
+            _state.value = _state.value.copy(isPlaying = true, error = null)
             startPositionTicker()
+        } catch (e: Exception) {
+            handlePlaybackFailure(player, e.message ?: "Failed to resume playback")
         }
     }
 
     actual fun seekTo(positionMs: Long) {
-        mediaPlayer?.let {
-            try {
-                it.seekTo(positionMs.toInt())
-                _state.value = _state.value.copy(currentPositionMs = positionMs)
-            } catch (_: Exception) {
-            }
+        val player = mediaPlayer ?: return
+        try {
+            player.seekTo(positionMs.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            _state.value = _state.value.copy(currentPositionMs = positionMs.coerceAtLeast(0L))
+        } catch (e: Exception) {
+            handlePlaybackFailure(player, e.message ?: "Failed to seek")
         }
     }
 
     actual fun stop() {
         positionJob?.cancel()
         positionJob = null
-        val mp = mediaPlayer
+
+        val player = mediaPlayer
         mediaPlayer = null
-        if (mp != null) {
-            try {
-                if (mp.isPlaying) mp.stop()
-                mp.reset()
-                mp.release()
-            } catch (_: Exception) {
-            }
-        }
+        if (player != null) safelyRelease(player)
+
         _state.value = PlaybackState()
     }
 
