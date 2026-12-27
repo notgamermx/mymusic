@@ -1,11 +1,11 @@
 package com.mymusic.shared.player
 
-import android.content.Context
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.mymusic.shared.platform.AndroidAppContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,8 +81,7 @@ actual class AudioPlayer {
 
     private fun ensurePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
-        val context = AppContextHolder.applicationContext
-            ?: throw IllegalStateException("Android application context is unavailable")
+        val context = AndroidAppContext.appContext.applicationContext
         return ExoPlayer.Builder(context)
             .build()
             .also { player ->
@@ -219,13 +218,4 @@ actual class AudioPlayer {
         const val MAX_RETRIES = 2
         const val RETRY_DELAY_MS = 1_000L
     }
-}
-
-/**
- * Keeps the application context available without retaining an Activity.
- * The Android app initializes this from its Application/Activity entry point.
- */
-internal object AppContextHolder {
-    @Volatile
-    var applicationContext: Context? = null
 }
