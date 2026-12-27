@@ -54,12 +54,14 @@ private enum class MainNavTab(val label: String, val icon: ImageVector) {
 @Composable
 fun MyMusicApp() {
     val api = remember { AudiusApi() }
+    val youtubeApi = remember { PipedApi() }
     val repository = remember { AppRepository() }
     val lyricsService = remember { LyricsService() }
     val importer = remember { LikedSongsImporter(api) }
     val updater = remember { AppUpdater() }
     val player = remember { AudioPlayer() }
     val playbackState by player.state.collectAsState()
+
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
@@ -102,6 +104,8 @@ fun MyMusicApp() {
 
     // Player & Queue State
     var currentTrack by remember { mutableStateOf<Track?>(null) }
+    var playbackRequestId by remember { mutableStateOf(0) }
+    var autoRefreshedTrackId by remember { mutableStateOf<String?>(null) }
     var queue by remember { mutableStateOf<List<Track>>(emptyList()) }
     var isShuffle by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableStateOf("all") }
@@ -148,6 +152,31 @@ fun MyMusicApp() {
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(playbackState.error, currentTrack?.id) {
+        val failedTrack = currentTrack
+        if (playbackState.error != null &&
+            failedTrack?.provider == "youtube" &&
+            autoRefreshedTrackId != failedTrack.id
+        ) {
+            autoRefreshedTrackId = failedTrack.id
+            val requestId = playbackRequestId
+            val videoId = failedTrack.id.removePrefix("yt_")
+            youtubeApi.invalidateStreamUrl(videoId)
+            runCatching { youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true) }
+                .onSuccess { freshUrl ->
+                    if (requestId == playbackRequestId) player.play(freshUrl)
+                }
+                .onFailure { refreshError ->
+                    if (requestId == playbackRequestId) {
+                        errorMessage = "Playback failed after refreshing the stream: ${refreshError.message}"
+                        statusBanner = errorMessage
+                    }
+                }
+        } else if (playbackState.error != null) {
+            statusBanner = "Playback error: ${playbackState.error}"
+        }
+    }
 
     // Session & sleep timer ticker
     LaunchedEffect(Unit) {
@@ -204,6 +233,9 @@ fun MyMusicApp() {
     fun playTrack(track: Track, sourceQueue: List<Track> = trendingTracks, actor: String = "You") {
         errorMessage = null
         currentTrack = track
+        playbackRequestId += 1
+        val requestId = playbackRequestId
+        autoRefreshedTrackId = null
         if (sourceQueue.isNotEmpty()) queue = sourceQueue
         sessionHistory = (listOf(SessionLogEntry(track, actor)) + sessionHistory).take(25)
 
@@ -212,12 +244,30 @@ fun MyMusicApp() {
         repository.saveListeningHistory(updatedHistory)
 
         val localEntry = downloads[track.id]
-        val playableSource = if (localEntry != null && PlatformServices.localFileExists(localEntry.localPath)) {
-            localEntry.localPath
+        if (localEntry != null && PlatformServices.localFileExists(localEntry.localPath)) {
+            player.play(localEntry.localPath)
+        } else if (track.provider == "youtube") {
+            player.stop()
+            scope.launch {
+                val videoId = track.id.removePrefix("yt_")
+                youtubeApi.invalidateStreamUrl(videoId)
+                runCatching { youtubeApi.resolveAudioStreamUrl(videoId) }
+                    .onSuccess { url ->
+                        if (requestId == playbackRequestId) player.play(url)
+                    }
+                    .onFailure { error ->
+                        if (requestId == playbackRequestId) {
+                            errorMessage = "Could not resolve this YouTube stream: ${error.message}"
+                            statusBanner = errorMessage
+                        }
+                    }
+            }
+        } else if (track.streamUrl.isNotBlank()) {
+            player.play(track.streamUrl)
         } else {
-            track.streamUrl
+            errorMessage = "This track does not have a playable stream URL"
+            statusBanner = errorMessage
         }
-        player.play(playableSource)
     }
 
     fun playNext() {
@@ -260,11 +310,34 @@ fun MyMusicApp() {
 
         scope.launch {
             downloadProgressMap = downloadProgressMap + (track.id to 0.05f)
-            val result = PlatformServices.downloadFile(
-                url = track.streamUrl,
-                fileName = "${track.id}.mp3"
-            ) { progress ->
-                downloadProgressMap = downloadProgressMap + (track.id to progress)
+            val result: Result<String> = try {
+                val videoId = track.id.removePrefix("yt_")
+                if (track.provider == "youtube") youtubeApi.invalidateStreamUrl(videoId)
+                var downloadUrl = if (track.provider == "youtube") {
+                    youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true)
+                } else {
+                    track.streamUrl
+                }
+                require(downloadUrl.isNotBlank()) { "No download URL is available" }
+                var attempt = PlatformServices.downloadFile(
+                    url = downloadUrl,
+                    fileName = "${track.id}.mp3"
+                ) { progress ->
+                    downloadProgressMap = downloadProgressMap + (track.id to progress)
+                }
+                if (attempt.isFailure && track.provider == "youtube") {
+                    youtubeApi.invalidateStreamUrl(videoId)
+                    downloadUrl = youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true)
+                    attempt = PlatformServices.downloadFile(
+                        url = downloadUrl,
+                        fileName = "${track.id}.mp3"
+                    ) { progress ->
+                        downloadProgressMap = downloadProgressMap + (track.id to progress)
+                    }
+                }
+                attempt
+            } catch (error: Exception) {
+                Result.failure(error)
             }
             downloadProgressMap = downloadProgressMap - track.id
             result.onSuccess { path ->
@@ -334,8 +407,8 @@ fun MyMusicApp() {
                                 onToggleFavorite = { toggleFavorite(track) },
                                 onPlayPause = {
                                     if (playbackState.isPlaying) player.pause()
-                                    else if (playbackState.currentPositionMs > 0L) player.resume()
-                                    else playTrack(track, queue)
+                                    else if (playbackState.error != null || playbackState.currentPositionMs <= 0L) playTrack(track, queue)
+                                    else player.resume()
                                 }
                             )
                         }
@@ -446,7 +519,23 @@ fun MyMusicApp() {
                                             isLoading = true
                                             errorMessage = null
                                             try {
-                                                searchResults = api.searchTracksRanked(clean, 35)
+                                                val audiusResult = runCatching { api.searchTracksRanked(clean, 35) }
+                                                val youtubeResult = runCatching { youtubeApi.searchMusic(clean, 25) }
+                                                if (audiusResult.isFailure && youtubeResult.isFailure) {
+                                                    throw IllegalStateException(
+                                                        "Audius and YouTube sources are unavailable",
+                                                        audiusResult.exceptionOrNull()
+                                                    )
+                                                }
+                                                val audiusTracks = audiusResult.getOrElse { SearchResultsGroup(emptyList(), emptyList()) }
+                                                val youtubeTracks = youtubeResult.getOrElse { emptyList() }
+                                                searchResults = SearchResultsGroup(
+                                                    originals = audiusTracks.originals + youtubeTracks,
+                                                    alternates = audiusTracks.alternates
+                                                )
+                                                if (youtubeResult.isFailure) {
+                                                    statusBanner = "YouTube search is temporarily unavailable; showing Audius results."
+                                                }
                                             } catch (e: Exception) {
                                                 errorMessage = "Search failed: ${e.message}"
                                             } finally {

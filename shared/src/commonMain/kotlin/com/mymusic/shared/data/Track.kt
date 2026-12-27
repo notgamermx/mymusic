@@ -11,7 +11,8 @@ data class Track(
     val durationSeconds: Int,
     val genre: String = "",
     val artworkUrl: String? = null,
-    val streamUrl: String
+    val streamUrl: String,
+    val provider: String = "audius"
 )
 
 @Serializable
