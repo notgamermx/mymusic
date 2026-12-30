@@ -134,7 +134,7 @@ jobs:
       - name: Create GitHub Release with downloads
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
-          name: MyMusic ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          tag_name: v${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          name: MyMusic v${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
           generate_release_notes: true
           files: release-assets/*
