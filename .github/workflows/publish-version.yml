@@ -36,7 +36,7 @@ jobs:
           java-version: '17'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
@@ -83,7 +83,7 @@ jobs:
             "release-assets/MyMusic-${{ steps.version.outputs.name }}-android.apk"
 
       - name: Upload APK for publishing
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: android-apk
           path: release-assets/*.apk
@@ -104,13 +104,13 @@ jobs:
           java-version: '17'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Build MSI and EXE installers
         run: .\gradlew.bat :desktopApp:packageReleaseMsi :desktopApp:packageReleaseExe --no-daemon
 
       - name: Upload Windows installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-installers
           path: |
@@ -125,13 +125,13 @@ jobs:
     needs: [android, desktop]
     steps:
       - name: Download Android APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           name: android-apk
           path: release-assets
 
       - name: Download Windows installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           name: windows-installers
           path: release-assets
