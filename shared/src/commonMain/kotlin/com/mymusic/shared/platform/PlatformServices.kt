@@ -7,6 +7,7 @@ expect object PlatformServices {
     fun localFileExists(path: String): Boolean
     fun deleteLocalFile(path: String)
     fun getInstalledVersion(): String
+    fun isDesktop(): Boolean
     fun sha256Hex(path: String): String
     fun installUpdatePackage(path: String): Boolean
     fun pickTextFile(onResult: (String?) -> Unit)

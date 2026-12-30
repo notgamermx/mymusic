@@ -3,42 +3,297 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#09090f">
-  <meta name="description" content="MyMusic — a free, open-source music player. Download the latest Android APK.">
-  <title>MyMusic — Your music, your way</title>
-  <link rel="icon" href="https://raw.githubusercontent.com/notgamermx/mymusic/main/androidApp/src/main/res/mipmap-nodpi/ic_launcher.png">
+  <meta name="theme-color" content="#060D0E">
+  <meta name="description" content="Download MyMusic — Millions of Songs, Seamless Offline Playback, Ad-Free. Free & open-source music player for Android and Windows.">
+  <title>MyMusic — Download the Music App</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="nav wrap">
-    <a class="brand" href="#" aria-label="MyMusic home"><img src="https://raw.githubusercontent.com/notgamermx/mymusic/main/assets/branding/mymusic-logo.png" alt=""><span>MyMusic</span></a>
-    <nav><a href="#features">Features</a><a href="#download">Download</a><a href="https://github.com/notgamermx/mymusic" target="_blank" rel="noreferrer">Source <span aria-hidden="true">↗</span></a></nav>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#top" aria-label="MyMusic home">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 28 28" fill="none">
+            <rect width="28" height="28" rx="8" fill="#1CF2BA" fill-opacity="0.14"/>
+            <rect x="0.75" y="0.75" width="26.5" height="26.5" rx="7.25" stroke="#1CF2BA" stroke-opacity="0.35" stroke-width="1.5"/>
+            <path d="M11.5 18.5V10L19 8.5V16.5" stroke="#2EF5C4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="9.7" cy="18.7" r="2.2" fill="#2EF5C4"/>
+            <circle cx="17.2" cy="16.7" r="2.2" fill="#2EF5C4"/>
+          </svg>
+        </span>
+        <span>MyMusic</span>
+      </a>
+
+      <nav class="top-links" aria-label="Primary">
+        <a href="https://github.com/notgamermx/mymusic/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/notgamermx/mymusic" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
   </header>
-  <main>
+
+  <main id="top" class="hero-page">
     <section class="hero wrap">
-      <div class="eyebrow"><span class="pulse"></span> OPEN SOURCE MUSIC PLAYER</div>
-      <h1>Your music.<br><span>Your way.</span></h1>
-      <p class="lead">A clean, open-source music player built to make listening simple. Find your next track and keep the music going.</p>
-      <div class="actions"><a class="button primary" href="#download">Get MyMusic <span>↓</span></a><a class="button secondary" href="https://github.com/notgamermx/mymusic" target="_blank" rel="noreferrer">Explore source ↗</a></div>
-      <div class="hero-art" aria-hidden="true"><div class="disc"><div class="disc-core"></div></div><div class="sound s1"></div><div class="sound s2"></div><div class="sound s3"></div></div>
-      <div class="scroll-note">MADE FOR LISTENING · BUILT IN THE OPEN</div>
-    </section>
-    <section class="features wrap" id="features">
-      <div class="section-head"><span>01 / THE EXPERIENCE</span><h2>Music without the clutter.</h2></div>
-      <div class="feature-grid">
-        <article><span class="number">01</span><h3>Discover music</h3><p>Explore music from supported public sources and find something worth replaying.</p></article>
-        <article><span class="number">02</span><h3>Your collection</h3><p>Keep your favorites and listening history together in one place.</p></article>
-        <article><span class="number">03</span><h3>Open source</h3><p>Transparent development. Read the code, report issues, and contribute.</p></article>
+      <!-- Left Copy & CTA -->
+      <div class="hero-copy">
+        <div class="version-pill" id="version-pill">
+          <svg class="pill-note" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M8 14.5V6.2L15.5 4.8V12.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="6.2" cy="14.7" r="2" fill="currentColor"/>
+            <circle cx="13.7" cy="13" r="2" fill="currentColor"/>
+          </svg>
+          <span id="version-pill-text">NEW VERSION</span>
+        </div>
+
+        <h1 class="hero-title">
+          <span class="title-white">DOWNLOAD</span>
+          <span class="title-mint">THE MUSIC APP</span>
+        </h1>
+
+        <p class="hero-sub">Millions of Songs &bull; Seamless Offline Playback &bull; Ad-Free</p>
+
+        <div class="cta-group">
+          <a class="cta-btn" id="primary-download" href="https://github.com/notgamermx/mymusic/releases" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 4v11"/>
+              <path d="m7.5 11.5 4.5 4.5 4.5-4.5"/>
+              <path d="M5 19.5h14"/>
+            </svg>
+            <span id="primary-download-label">DOWNLOAD NOW</span>
+          </a>
+
+          <div class="alt-downloads" id="alt-downloads">
+            <span class="release-meta" id="release-meta">Checking latest Android &amp; Windows release…</span>
+            <a class="win-link is-hidden" id="windows-download" href="https://github.com/notgamermx/mymusic/releases" target="_blank" rel="noopener noreferrer">Windows Installer ↓</a>
+          </div>
+        </div>
+
+        <div class="feature-pills" aria-label="Highlights">
+          <span class="feature-pill">
+            <span class="pill-ico ico-bolt" aria-hidden="true">⚡</span>
+            <span>Offline Mode</span>
+          </span>
+          <span class="feature-pill">
+            <span class="pill-ico ico-phones" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3.5 12.5V10a6.5 6.5 0 0 1 13 0v2.5"/>
+                <rect x="2.5" y="11.5" width="3" height="5" rx="1.2"/>
+                <rect x="14.5" y="11.5" width="3" height="5" rx="1.2"/>
+              </svg>
+            </span>
+            <span>Hi-Res Audio</span>
+          </span>
+          <span class="feature-pill">
+            <span class="pill-ico ico-flame" aria-hidden="true">🔥</span>
+            <span>100% Free</span>
+          </span>
+        </div>
       </div>
-    </section>
-    <section class="download wrap" id="download">
-      <div class="download-card">
-        <div><span class="section-kicker">02 / GET STARTED</span><h2>Take your music<br>with you.</h2><p id="release-status">Checking the latest release…</p><div class="download-actions"><a class="button primary" id="download-button" href="https://github.com/notgamermx/mymusic/releases" target="_blank" rel="noreferrer">View releases ↗</a><a class="text-link" href="https://github.com/notgamermx/mymusic/releases" target="_blank" rel="noreferrer">All releases</a></div><small>Android APK · Install from your downloaded file. You may need to allow installs from your browser.</small></div>
-        <div class="download-mark"><div class="download-ring"><span>♪</span></div><span class="platform">ANDROID</span></div>
+
+      <!-- Right Visual Showcase -->
+      <div class="hero-visual" aria-hidden="true">
+        <!-- Flowing neon teal soundwaves -->
+        <svg class="wave-bg" viewBox="0 0 680 320" fill="none" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="waveGrad1" x1="0" y1="160" x2="680" y2="160" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#1DF2BC" stop-opacity="0"/>
+              <stop offset="25%" stop-color="#2DF7C5" stop-opacity="0.7"/>
+              <stop offset="55%" stop-color="#5BFFDF" stop-opacity="0.9"/>
+              <stop offset="85%" stop-color="#1DF2BC" stop-opacity="0.5"/>
+              <stop offset="100%" stop-color="#1DF2BC" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="waveGrad2" x1="0" y1="160" x2="680" y2="160" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#14B8A6" stop-opacity="0"/>
+              <stop offset="35%" stop-color="#22E6B5" stop-opacity="0.45"/>
+              <stop offset="70%" stop-color="#60F5D8" stop-opacity="0.5"/>
+              <stop offset="100%" stop-color="#14B8A6" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <path d="M0 170 C 70 110, 120 220, 195 140 C 265 65, 325 245, 410 155 C 495 65, 560 225, 680 140" stroke="url(#waveGrad1)" stroke-width="2.2"/>
+          <path d="M0 190 C 85 130, 145 250, 225 160 C 305 70, 360 250, 445 170 C 520 95, 585 210, 680 165" stroke="url(#waveGrad2)" stroke-width="1.6"/>
+          <path d="M0 150 C 90 215, 165 95, 250 175 C 330 250, 400 85, 490 165 C 565 230, 620 120, 680 155" stroke="url(#waveGrad2)" stroke-width="1.2"/>
+          <path d="M0 178 C 60 148, 130 200, 210 150 C 290 100, 370 215, 460 148 C 545 85, 600 195, 680 150" stroke="url(#waveGrad1)" stroke-width="1" opacity="0.55"/>
+        </svg>
+
+        <!-- Floating Music Notes -->
+        <svg class="float-note note-1" viewBox="0 0 36 44" fill="none">
+          <path d="M16 33V8.5C21.5 10.5 28 11.5 29 18.5C24.5 15.5 21 16 19.5 17V33" stroke="#3CF7C8" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <ellipse cx="12.5" cy="34" rx="6.5" ry="4.8" transform="rotate(-18 12.5 34)" fill="#3CF7C8"/>
+        </svg>
+        <svg class="float-note note-2" viewBox="0 0 36 44" fill="none">
+          <path d="M16 33V8.5C21.5 10.5 28 11.5 29 18.5C24.5 15.5 21 16 19.5 17V33" stroke="#2EE8BA" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <ellipse cx="12.5" cy="34" rx="6.2" ry="4.6" transform="rotate(-18 12.5 34)" fill="#2EE8BA"/>
+        </svg>
+        <svg class="float-note note-3" viewBox="0 0 46 46" fill="none">
+          <path d="M15 35V12L35 8V31" stroke="#3CF7C8" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M15 18L35 14" stroke="#3CF7C8" stroke-width="3" stroke-linecap="round"/>
+          <ellipse cx="11" cy="36" rx="5.8" ry="4.4" transform="rotate(-16 11 36)" fill="#3CF7C8"/>
+          <ellipse cx="31" cy="32" rx="5.8" ry="4.4" transform="rotate(-16 31 32)" fill="#3CF7C8"/>
+        </svg>
+
+        <!-- Floating Vinyls -->
+        <div class="vinyl vinyl-left">
+          <div class="vinyl-center"><span></span></div>
+        </div>
+        <div class="vinyl vinyl-right">
+          <div class="vinyl-center"><span></span></div>
+        </div>
+
+        <!-- Floating Headphones Badge -->
+        <div class="headphones-orb">
+          <svg viewBox="0 0 96 96" fill="none">
+            <defs>
+              <linearGradient id="hpBand" x1="16" y1="16" x2="80" y2="78" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#3A4248"/>
+                <stop offset="50%" stop-color="#1E2428"/>
+                <stop offset="100%" stop-color="#111517"/>
+              </linearGradient>
+              <linearGradient id="hpCopper" x1="20" y1="45" x2="76" y2="76" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#E4B89A"/>
+                <stop offset="100%" stop-color="#9A684D"/>
+              </linearGradient>
+            </defs>
+            <path d="M22 54V46C22 30.5 33.6 18 48 18C62.4 18 74 30.5 74 46V54" stroke="url(#hpBand)" stroke-width="9" stroke-linecap="round"/>
+            <path d="M24 52V46C24 32 34.7 21 48 21C61.3 21 72 32 72 46V52" stroke="#535E66" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+            <rect x="13" y="47" width="16" height="27" rx="8" fill="#171C20" stroke="url(#hpCopper)" stroke-width="3"/>
+            <rect x="67" y="47" width="16" height="27" rx="8" fill="#171C20" stroke="url(#hpCopper)" stroke-width="3"/>
+            <circle cx="21" cy="60.5" r="4" fill="#252C31" stroke="#D9A88A" stroke-width="1.5"/>
+            <circle cx="75" cy="60.5" r="4" fill="#252C31" stroke="#D9A88A" stroke-width="1.5"/>
+          </svg>
+        </div>
+
+        <!-- Floating Album Tile (bottom right) -->
+        <div class="floating-tile">
+          <svg viewBox="0 0 80 80" fill="none">
+            <defs>
+              <linearGradient id="tileBg" x1="0" y1="0" x2="80" y2="80" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#143D42"/>
+                <stop offset="100%" stop-color="#0B1E29"/>
+              </linearGradient>
+            </defs>
+            <rect width="80" height="80" rx="16" fill="url(#tileBg)"/>
+            <path d="M6 44 C 20 20, 32 62, 44 38 C 56 14, 66 56, 76 34" stroke="#46F7CD" stroke-width="2.2" opacity="0.9"/>
+            <path d="M6 50 C 22 65, 36 22, 50 48 C 62 66, 68 30, 76 42" stroke="#60A5FA" stroke-width="1.6" opacity="0.7"/>
+          </svg>
+        </div>
+
+        <!-- Tilted Smartphone Mockup -->
+        <div class="phone-stage">
+          <div class="phone-frame">
+            <div class="phone-screen">
+              <div class="phone-status">
+                <span>9:41</span>
+                <div class="phone-island"></div>
+                <span class="status-dots">•••</span>
+              </div>
+
+              <div class="phone-header">
+                <span>⌄</span>
+                <strong>Now Playing</strong>
+                <span>⋮</span>
+              </div>
+
+              <div class="carousel">
+                <div class="cover cover-side left"></div>
+                <div class="cover cover-main">
+                  <svg viewBox="0 0 140 140" fill="none">
+                    <defs>
+                      <radialGradient id="artGlow" cx="50%" cy="50%" r="55%">
+                        <stop offset="0%" stop-color="#5DFCE0" stop-opacity="0.75"/>
+                        <stop offset="55%" stop-color="#0EA5E9" stop-opacity="0.35"/>
+                        <stop offset="100%" stop-color="#06121A" stop-opacity="0"/>
+                      </radialGradient>
+                    </defs>
+                    <rect width="140" height="140" fill="#08161E"/>
+                    <circle cx="70" cy="70" r="64" fill="url(#artGlow)"/>
+                    <path d="M8 70 Q 25 25, 42 70 T 76 70 T 110 70 T 134 70" stroke="#7AFEE6" stroke-width="2.2" opacity="0.9"/>
+                    <path d="M8 70 Q 28 115, 48 70 T 88 70 T 134 70" stroke="#38BDF8" stroke-width="1.8" opacity="0.75"/>
+                    <path d="M18 70 Q 44 10, 70 70 T 122 70" stroke="#FFFFFF" stroke-width="1.2" opacity="0.6"/>
+                  </svg>
+                </div>
+                <div class="cover cover-side right"></div>
+              </div>
+
+              <div class="phone-track">
+                <strong>Symphony of Lights</strong>
+                <span>Echoes</span>
+              </div>
+
+              <div class="phone-scrubber">
+                <div class="scrubber-track">
+                  <div class="scrubber-fill"></div>
+                  <span class="scrubber-thumb"></span>
+                </div>
+                <div class="scrubber-times">
+                  <span>0:33</span>
+                  <span>3:56</span>
+                </div>
+              </div>
+
+              <div class="phone-spacer"></div>
+
+              <div class="phone-controls">
+                <span>⇄</span>
+                <span>⏮</span>
+                <span class="phone-play">▶</span>
+                <span>⏭</span>
+                <span>≡</span>
+              </div>
+            </div>
+
+            <!-- Frosted Glass Downloading Card -->
+            <div class="glass-download-card">
+              <div class="glass-top">
+                <div class="dl-ring">
+                  <svg viewBox="0 0 48 48" fill="none">
+                    <circle cx="24" cy="24" r="20" stroke="rgba(255,255,255,0.14)" stroke-width="3.5"/>
+                    <circle cx="24" cy="24" r="20" stroke="#2EF5C4" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="125.6" stroke-dashoffset="28"/>
+                    <path d="M24 16v12m0 0-4.5-4.5M24 28l4.5-4.5M18 32h12" stroke="#2EF5C4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </div>
+                <div class="dl-info">
+                  <span class="dl-label">Downloading...</span>
+                  <strong class="dl-pct">78%</strong>
+                  <div class="dl-bar">
+                    <div class="dl-bar-fill"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="glass-bottom">
+                <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="9" cy="9" r="7.5"/>
+                  <path d="M9 5.5v5.5m0 0-2.5-2.5M9 11l2.5-2.5"/>
+                </svg>
+                <span>Available Offline</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subtle bottom-right sparkle -->
+        <svg class="sparkle" viewBox="0 0 36 36" fill="none">
+          <path d="M18 2L21.5 14.5L34 18L21.5 21.5L18 34L14.5 21.5L2 18L14.5 14.5L18 2Z" fill="#CBD5E1" fill-opacity="0.5"/>
+        </svg>
       </div>
     </section>
   </main>
-  <footer class="wrap"><a class="brand" href="#"><img src="https://raw.githubusercontent.com/notgamermx/mymusic/main/assets/branding/mymusic-logo.png" alt=""><span>MyMusic</span></a><span>Open source, made for music.</span><a href="https://github.com/notgamermx/mymusic/blob/main/LICENSE">GPL-3.0 license ↗</a></footer>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span>MyMusic &bull; Open Source Music Player</span>
+      <div class="footer-links">
+        <a href="https://github.com/notgamermx/mymusic" target="_blank" rel="noopener noreferrer">Source</a>
+        <a href="https://github.com/notgamermx/mymusic/releases" target="_blank" rel="noopener noreferrer">All Releases</a>
+        <a href="https://github.com/notgamermx/mymusic/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPL-3.0</a>
+      </div>
+    </div>
+  </footer>
+
   <script src="app.js"></script>
 </body>
 </html>

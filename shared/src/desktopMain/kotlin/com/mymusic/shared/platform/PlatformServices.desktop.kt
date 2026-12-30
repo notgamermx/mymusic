@@ -2,6 +2,7 @@ package com.mymusic.shared.platform
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.awt.Desktop
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -37,18 +38,34 @@ actual object PlatformServices {
         onProgress: (Float) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 30_000
+            var currentUrl = url
+            var conn: HttpURLConnection
+            var redirects = 0
+            while (true) {
+                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                }
+                val code = conn.responseCode
+                if (code in 300..399 && redirects < 5) {
+                    val loc = conn.getHeaderField("Location") ?: break
+                    currentUrl = loc
+                    redirects++
+                    conn.disconnect()
+                } else {
+                    break
+                }
             }
             if (conn.responseCode !in 200..299) {
                 return@withContext Result.failure(IllegalStateException("HTTP ${conn.responseCode}"))
             }
+
             val totalBytes = conn.contentLengthLong.takeIf { it > 0 } ?: -1L
             val outFile = File(downloadsDir(), fileName)
+            val tempFile = File(downloadsDir(), "$fileName.part")
             conn.inputStream.use { input ->
-                FileOutputStream(outFile).use { output ->
+                FileOutputStream(tempFile).use { output ->
                     val buffer = ByteArray(8192)
                     var downloaded = 0L
                     while (true) {
@@ -58,10 +75,14 @@ actual object PlatformServices {
                         downloaded += read
                         if (totalBytes > 0) {
                             onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                        } else {
+                            onProgress(0.5f)
                         }
                     }
                 }
             }
+            if (outFile.exists()) outFile.delete()
+            tempFile.renameTo(outFile)
             onProgress(1f)
             Result.success(outFile.absolutePath)
         } catch (e: Exception) {
@@ -79,7 +100,10 @@ actual object PlatformServices {
         if (f.exists()) f.delete()
     }
 
-    actual fun getInstalledVersion(): String = "1.0.0"
+    actual fun getInstalledVersion(): String =
+        System.getProperty("jpackage.app-version")?.takeIf { it.isNotBlank() } ?: "1.0.0"
+
+    actual fun isDesktop(): Boolean = true
 
     actual fun sha256Hex(path: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -94,7 +118,19 @@ actual object PlatformServices {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    actual fun installUpdatePackage(path: String): Boolean = false
+    actual fun installUpdatePackage(path: String): Boolean {
+        return try {
+            val file = File(path)
+            if (file.exists() && Desktop.isDesktopSupported()) {
+                Desktop.getDesktop().open(file)
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     actual fun pickTextFile(onResult: (String?) -> Unit) {
         val chooser = JFileChooser()

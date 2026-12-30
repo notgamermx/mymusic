@@ -30,7 +30,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "MyMusic"
-            packageVersion = "1.0.0"
+            packageVersion = providers.gradleProperty("appVersion").orElse("1.0.0").get()
         }
     }
 }

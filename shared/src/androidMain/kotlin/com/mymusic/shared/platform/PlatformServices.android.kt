@@ -116,6 +116,8 @@ actual object PlatformServices {
         }
     }
 
+    actual fun isDesktop(): Boolean = false
+
     actual fun sha256Hex(path: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         File(path).inputStream().use { input ->
