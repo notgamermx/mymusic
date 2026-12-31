@@ -47,6 +47,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.media3.exoplayer)
+            implementation(libs.media3.datasource.okhttp)
             implementation("androidx.core:core-ktx:1.15.0")
         }
 
