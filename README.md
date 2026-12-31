@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/branding/mymusic-logo.png" alt="MyMusic Logo" width="96" height="96">
+  <img src="assets/branding/mymusic-logo.svg" alt="MyMusic Logo" width="96" height="96">
 </p>
 
 <h1 align="center">MyMusic</h1>

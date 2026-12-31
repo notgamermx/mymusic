@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E2524"/>
+      <stop offset="55%" stop-color="#081617"/>
+      <stop offset="100%" stop-color="#040A0B"/>
+    </linearGradient>
+    <radialGradient id="centerGlow" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#2EF5C4" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#14B8A6" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#040A0B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="borderGrad" x1="64" y1="40" x2="448" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6EFCE0" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#22F2BC" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#0FC99A" stop-opacity="0.48"/>
+    </linearGradient>
+    <linearGradient id="noteGrad" x1="168" y1="128" x2="364" y2="388" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7CFFE4"/>
+      <stop offset="48%" stop-color="#2EF5C4"/>
+      <stop offset="100%" stop-color="#10C89A"/>
+    </linearGradient>
+    <filter id="noteGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feColorMatrix in="blur" type="matrix" values="0 0 0 0 0.18  0 0 0 0 0.96  0 0 0 0 0.77  0 0 0 0.32 0" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- App Icon Container -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#bgGrad)"/>
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#centerGlow)"/>
+  <rect x="20" y="20" width="472" height="472" rx="112" stroke="url(#borderGrad)" stroke-width="8"/>
+
+  <!-- Subtle Acoustic Wave Arcs -->
+  <path d="M96 292 C 138 240, 178 332, 232 264 C 286 196, 332 320, 416 238"
+        stroke="#2EF5C4" stroke-opacity="0.14" stroke-width="6" stroke-linecap="round"/>
+  <path d="M96 318 C 148 274, 198 352, 256 286 C 314 220, 356 322, 416 266"
+        stroke="#6EFCE0" stroke-opacity="0.09" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- Beamed Eighth-Note Mark -->
+  <g filter="url(#noteGlow)">
+    <path d="M210 342 V 176 L 354 146 V 304"
+          stroke="url(#noteGrad)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M210 218 L 354 188"
+          stroke="url(#noteGrad)" stroke-width="18" stroke-linecap="round" stroke-opacity="0.88"/>
+    <ellipse cx="178" cy="348" rx="44" ry="35" transform="rotate(-14 178 348)" fill="url(#noteGrad)"/>
+    <ellipse cx="322" cy="312" rx="44" ry="35" transform="rotate(-14 322 312)" fill="url(#noteGrad)"/>
+  </g>
+</svg>
