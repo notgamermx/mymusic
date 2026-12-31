@@ -198,15 +198,15 @@ class PipedApi {
         instances = listOf(
             "https://inv.nadeko.net",
             "https://invidious.nerdvpn.de",
-            "https://yt.artemislena.eu"
+            "https://yt.chocolatemoo53.com",
+            "https://invidious.tiekoetter.com"
         )
     )
     private val streamUrlCache = StreamUrlCache(ttlMillis = 90_000L)
     private val cachedSearches = LinkedHashMap<Pair<String, Int>, List<Track>>()
     private var cachedTrending: List<Track>? = null
     private val client = HttpClient {
-        // Convert non-2xx responses into HTTP exceptions before body deserialization.
-        // InstanceRacer can then mark blocked mirrors unhealthy and try another.
+        // Convert non-2xx responses into HTTP exceptions before JSON deserialization so the racer can try another mirror.
         expectSuccess = true
         install(HttpTimeout) {
             connectTimeoutMillis = 3_500L
