@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -48,6 +49,7 @@ import com.mymusic.shared.player.AudioPlayer
 import com.mymusic.shared.player.PlaybackState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import io.ktor.http.encodeURLPathPart
 
 private data class SessionLogEntry(val track: Track, val actor: String)
 
@@ -500,7 +502,8 @@ fun MyMusicApp() {
                                             try {
                                                 searchResults = catalog.searchTracks(clean, 35)
                                             } catch (e: Exception) {
-                                                errorMessage = "Search failed: ${e.message}"
+                                                errorMessage = "Search failed: ${e.message ?: "Unable to reach music provider"}"
+                                                statusBanner = errorMessage
                                             } finally {
                                                 isLoading = false
                                             }
@@ -1414,6 +1417,7 @@ private fun ImprovedSearchScreen(
     val accent = theme.accent
     val radius = theme.cornerRadiusDp
     val focusManager = LocalFocusManager.current
+    val uriHandler = LocalUriHandler.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
@@ -1470,6 +1474,19 @@ private fun ImprovedSearchScreen(
             },
             modifier = Modifier.fillMaxWidth()
         )
+        if (query.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    focusManager.clearFocus()
+                    val encodedQuery = query.trim().encodeURLPathPart()
+                    runCatching { uriHandler.openUri("https://open.spotify.com/search/$encodedQuery") }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Search on Spotify")
+            }
+        }
 
         if (isLoading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
