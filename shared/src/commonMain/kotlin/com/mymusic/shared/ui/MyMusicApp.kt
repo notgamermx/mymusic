@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -1414,6 +1415,7 @@ private fun ImprovedSearchScreen(
     val accent = theme.accent
     val radius = theme.cornerRadiusDp
     val focusManager = LocalFocusManager.current
+    val uriHandler = LocalUriHandler.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
@@ -1470,6 +1472,19 @@ private fun ImprovedSearchScreen(
             },
             modifier = Modifier.fillMaxWidth()
         )
+        if (query.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    focusManager.clearFocus()
+                    val encodedQuery = query.trim().replace(" ", "+")
+                    uriHandler.openUri("https://open.spotify.com/search/$encodedQuery")
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Search on Spotify")
+            }
+        }
 
         if (isLoading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
