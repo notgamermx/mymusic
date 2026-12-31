@@ -49,6 +49,7 @@ import com.mymusic.shared.player.AudioPlayer
 import com.mymusic.shared.player.PlaybackState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import io.ktor.http.encodeURLPathPart
 
 private data class SessionLogEntry(val track: Track, val actor: String)
 
@@ -501,7 +502,8 @@ fun MyMusicApp() {
                                             try {
                                                 searchResults = catalog.searchTracks(clean, 35)
                                             } catch (e: Exception) {
-                                                errorMessage = "Search failed: ${e.message}"
+                                                errorMessage = "Search failed: ${e.message ?: "Unable to reach music provider"}"
+                                                statusBanner = errorMessage
                                             } finally {
                                                 isLoading = false
                                             }
@@ -1477,8 +1479,8 @@ private fun ImprovedSearchScreen(
             OutlinedButton(
                 onClick = {
                     focusManager.clearFocus()
-                    val encodedQuery = query.trim().replace(" ", "+")
-                    uriHandler.openUri("https://open.spotify.com/search/$encodedQuery")
+                    val encodedQuery = query.trim().encodeURLPathPart()
+                    runCatching { uriHandler.openUri("https://open.spotify.com/search/$encodedQuery") }
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
