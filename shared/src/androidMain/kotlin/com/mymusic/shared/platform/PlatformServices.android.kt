@@ -8,7 +8,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.security.MessageDigest
 
 object AndroidAppContext {
@@ -43,34 +43,37 @@ actual object PlatformServices {
         fileName: String,
         onProgress: (Float) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
+        val outFile = File(downloadsDir(), fileName)
+        val tempFile = File(downloadsDir(), "$fileName.part")
+        var conn: HttpURLConnection? = null
         try {
             var currentUrl = url
-            var conn: HttpURLConnection
             var redirects = 0
             while (true) {
-                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                conn = (URI(currentUrl).toURL().openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     connectTimeout = 15_000
                     readTimeout = 30_000
+                    setRequestProperty("User-Agent", "MyMusic/1.0")
                 }
                 val code = conn.responseCode
-                if (code in 300..399 && redirects < 5) {
+                if (code in 300..399 && redirects < 10) {
                     val loc = conn.getHeaderField("Location") ?: break
-                    currentUrl = loc
+                    currentUrl = URI(currentUrl).resolve(loc).toString()
                     redirects++
                     conn.disconnect()
+                    conn = null
                 } else {
                     break
                 }
             }
-            if (conn.responseCode !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("HTTP ${conn.responseCode}"))
+            val activeConn = conn ?: return@withContext Result.failure(IllegalStateException("Failed to open connection"))
+            if (activeConn.responseCode !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("HTTP ${activeConn.responseCode}"))
             }
 
-            val totalBytes = conn.contentLengthLong.takeIf { it > 0 } ?: -1L
-            val outFile = File(downloadsDir(), fileName)
-            val tempFile = File(downloadsDir(), "$fileName.part")
-            conn.inputStream.use { input ->
+            val totalBytes = activeConn.contentLengthLong.takeIf { it > 0 } ?: -1L
+            activeConn.inputStream.use { input ->
                 FileOutputStream(tempFile).use { output ->
                     val buffer = ByteArray(8192)
                     var downloaded = 0L
@@ -88,11 +91,17 @@ actual object PlatformServices {
                 }
             }
             if (outFile.exists()) outFile.delete()
-            tempFile.renameTo(outFile)
+            if (!tempFile.renameTo(outFile)) {
+                tempFile.copyTo(outFile, overwrite = true)
+                tempFile.delete()
+            }
             onProgress(1f)
             Result.success(outFile.absolutePath)
         } catch (e: Exception) {
+            if (tempFile.exists()) tempFile.delete()
             Result.failure(e)
+        } finally {
+            conn?.disconnect()
         }
     }
 

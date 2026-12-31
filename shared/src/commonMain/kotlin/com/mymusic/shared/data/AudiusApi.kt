@@ -2,6 +2,7 @@ package com.mymusic.shared.data
 
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
@@ -19,12 +20,21 @@ class AudiusApi {
     private val appName = "MyMusic"
 
     private val client = HttpClient {
+        install(HttpTimeout) {
+            connectTimeoutMillis = 10_000L
+            requestTimeoutMillis = 15_000L
+            socketTimeoutMillis = 15_000L
+        }
         install(ContentNegotiation) {
             json(Json {
                 ignoreUnknownKeys = true
                 isLenient = true
             })
         }
+    }
+
+    fun close() {
+        client.close()
     }
 
     private var cachedTrending: List<Track>? = null

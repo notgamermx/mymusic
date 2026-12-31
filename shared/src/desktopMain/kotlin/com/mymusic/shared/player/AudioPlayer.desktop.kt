@@ -11,7 +11,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.util.concurrent.atomic.AtomicLong
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
@@ -66,10 +66,11 @@ actual class AudioPlayer {
 
         currentUrl = url
         isPaused = false
+        val previousDurationMs = _state.value.durationMs.takeIf { startPositionMs > 0L } ?: 0L
         _state.value = PlaybackState(
             isLoading = true,
             currentPositionMs = startPositionMs.coerceAtLeast(0L),
-            durationMs = _state.value.durationMs.takeIf { startPositionMs > 0L } ?: 0L,
+            durationMs = previousDurationMs,
             volume = currentVolume
         )
 
@@ -92,7 +93,7 @@ actual class AudioPlayer {
 
                 var decodedFrames = 0
                 var positionMsDouble = 0.0
-                var estimatedDurationMs = 0L
+                var estimatedDurationMs = previousDurationMs
                 var lastStateUpdateNanos = 0L
                 var pcmBuffer = ByteArray(4608)
 
@@ -260,7 +261,7 @@ actual class AudioPlayer {
         var current = url
         var redirects = 0
         while (redirects <= MAX_REDIRECTS) {
-            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+            val conn = (URI(current).toURL().openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 20_000
@@ -274,7 +275,7 @@ actual class AudioPlayer {
                 if (location.isNullOrBlank()) {
                     throw IllegalStateException("Redirect (HTTP $code) missing Location header")
                 }
-                current = URL(URL(current), location).toString()
+                current = URI(current).resolve(location).toString()
                 redirects++
                 continue
             }
@@ -326,12 +327,13 @@ actual class AudioPlayer {
     }
 
     actual fun resume() {
+        val url = currentUrl ?: return
         if (_state.value.isCompleted) {
-            currentUrl?.let { startPlayback(it, 0L) }
+            startPlayback(url, 0L)
             return
         }
-        if (activeLine == null && currentUrl != null && !_state.value.isLoading) {
-            currentUrl?.let { startPlayback(it, _state.value.currentPositionMs) }
+        if (activeLine == null && !_state.value.isLoading) {
+            startPlayback(url, _state.value.currentPositionMs)
             return
         }
         synchronized(pauseLock) {

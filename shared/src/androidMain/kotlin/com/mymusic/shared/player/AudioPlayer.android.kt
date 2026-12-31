@@ -176,7 +176,11 @@ actual class AudioPlayer {
             delay(RETRY_DELAY_MS * attempt)
             if (exoPlayer !== active || currentUrl != url) return@launch
             try {
-                active.setMediaItem(MediaItem.fromUri(url), resumePosition)
+                if (resumePosition > 0L) {
+                    active.setMediaItem(MediaItem.fromUri(url), resumePosition)
+                } else {
+                    active.setMediaItem(MediaItem.fromUri(url))
+                }
                 active.prepare()
                 active.playWhenReady = true
             } catch (retryError: Exception) {
@@ -217,7 +221,7 @@ actual class AudioPlayer {
             return
         }
         if (active.playbackState == Player.STATE_ENDED) active.seekTo(0L)
-        if (active.playbackState == Player.STATE_IDLE && currentUrl != null) {
+        if (active.playbackState == Player.STATE_IDLE) {
             currentUrl?.let(::play)
             return
         }

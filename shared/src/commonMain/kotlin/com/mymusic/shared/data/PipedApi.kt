@@ -2,6 +2,7 @@ package com.mymusic.shared.data
 
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
@@ -68,12 +69,21 @@ class PipedApi {
     private val cachedSearches = mutableMapOf<Pair<String, Int>, List<Track>>()
     private var cachedTrending: List<Track>? = null
     private val client = HttpClient {
+        install(HttpTimeout) {
+            connectTimeoutMillis = 8_000L
+            requestTimeoutMillis = 12_000L
+            socketTimeoutMillis = 10_000L
+        }
         install(ContentNegotiation) {
             json(Json {
                 ignoreUnknownKeys = true
                 isLenient = true
             })
         }
+    }
+
+    fun close() {
+        client.close()
     }
 
     suspend fun getTrendingMusic(): List<Track> {

@@ -73,7 +73,13 @@ fun MyMusicApp() {
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
-        onDispose { player.release() }
+        onDispose {
+            player.release()
+            api.close()
+            youtubeApi.close()
+            lyricsService.close()
+            updater.close()
+        }
     }
 
     // Persisted State
@@ -142,7 +148,8 @@ fun MyMusicApp() {
     var showCreatePlaylistModal by remember { mutableStateOf(false) }
     var showImporterModal by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
-    var activePlaylistDetail by remember { mutableStateOf<AppPlaylist?>(null) }
+    var activePlaylistId by remember { mutableStateOf<String?>(null) }
+    val activePlaylistDetail = playlists.firstOrNull { it.id == activePlaylistId }
 
     // Session & Sleep Timer
     var sessionSeconds by remember { mutableStateOf(0) }
@@ -279,7 +286,10 @@ fun MyMusicApp() {
     fun playNext() {
         val list = queue.ifEmpty { trendingTracks }
         if (list.isEmpty()) return
-        val next = if (isShuffle) list.random() else {
+        val next = if (isShuffle) {
+            val candidates = list.filterNot { it.id == currentTrack?.id }
+            (candidates.ifEmpty { list }).random()
+        } else {
             val idx = list.indexOfFirst { it.id == currentTrack?.id }
             list[(idx + 1) % list.size]
         }
@@ -345,11 +355,12 @@ fun MyMusicApp() {
             downloadProgressMap = downloadProgressMap + (track.id to 0.05f)
             val result: Result<String> = try {
                 val videoId = track.id.removePrefix("yt_")
+                val fileExt = if (track.provider == "youtube") "m4a" else "mp3"
                 var downloadUrl = resolveTrackStreamUrl(track, forceRefresh = true)
                 require(downloadUrl.isNotBlank()) { "No download URL is available" }
                 var attempt = PlatformServices.downloadFile(
                     url = downloadUrl,
-                    fileName = "${track.id}.mp3"
+                    fileName = "${track.id}.$fileExt"
                 ) { progress ->
                     downloadProgressMap = downloadProgressMap + (track.id to progress)
                 }
@@ -358,7 +369,7 @@ fun MyMusicApp() {
                     downloadUrl = youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true)
                     attempt = PlatformServices.downloadFile(
                         url = downloadUrl,
-                        fileName = "${track.id}.mp3"
+                        fileName = "${track.id}.$fileExt"
                     ) { progress ->
                         downloadProgressMap = downloadProgressMap + (track.id to progress)
                     }
@@ -425,7 +436,7 @@ fun MyMusicApp() {
                             favorites = favorites,
                             downloads = downloads,
                             downloadProgressMap = downloadProgressMap,
-                            onBack = { activePlaylistDetail = null },
+                            onBack = { activePlaylistId = null },
                             onPlayAll = { shuffle ->
                                 if (pl.tracks.isNotEmpty()) {
                                     isShuffle = shuffle
@@ -461,7 +472,7 @@ fun MyMusicApp() {
                                 onOpenSession = { showSessionSheet = true },
                                 onOpenTheme = { showThemeSheet = true },
                                 onOpenSleepTimer = { showSleepTimerSheet = true },
-                                onOpenPlaylist = { activePlaylistDetail = it },
+                                onOpenPlaylist = { activePlaylistId = it.id },
                                 onPlayTrack = { t, list -> playTrack(t, list) },
                                 onToggleFavorite = ::toggleFavorite,
                                 onToggleDownload = ::toggleDownload
@@ -522,7 +533,7 @@ fun MyMusicApp() {
                                 currentTrack = currentTrack,
                                 isPlaying = playbackState.isPlaying,
                                 onOpenCreatePlaylist = { showCreatePlaylistModal = true },
-                                onOpenPlaylist = { activePlaylistDetail = it },
+                                onOpenPlaylist = { activePlaylistId = it.id },
                                 onPlayAllLiked = { shuffle ->
                                     if (favorites.isNotEmpty()) {
                                         isShuffle = shuffle
@@ -560,7 +571,7 @@ fun MyMusicApp() {
                                             updateStatusMessage = if (info.isUpdateAvailable) {
                                                 "New version v${info.latestVersion} available!"
                                             } else {
-                                                info.releaseNotes
+                                                "You're up to date (v${info.currentVersion})."
                                             }
                                         }.onFailure { err ->
                                             updateStatusMessage = "Update check failed: ${err.message}"
@@ -624,9 +635,9 @@ fun MyMusicApp() {
                             sleepTimerActive = sleepRemainingSec > 0,
                             onSelectTab = { tab ->
                                 selectedTab = tab
-                                activePlaylistDetail = null
+                                activePlaylistId = null
                             },
-                            onOpenPlaylist = { pl -> activePlaylistDetail = pl },
+                            onOpenPlaylist = { pl -> activePlaylistId = pl.id },
                             onOpenCreatePlaylist = { showCreatePlaylistModal = true },
                             onOpenSession = { showSessionSheet = true },
                             onOpenTheme = { showThemeSheet = true },
@@ -720,7 +731,7 @@ fun MyMusicApp() {
                                         selected = selected,
                                         onClick = {
                                             selectedTab = tab
-                                            activePlaylistDetail = null
+                                            activePlaylistId = null
                                         },
                                         icon = {
                                             Icon(
@@ -937,7 +948,8 @@ fun MyMusicApp() {
                         Button(
                             onClick = {
                                 val title = newName.trim().ifBlank { "Playlist #${playlists.size + 1}" }
-                                val created = AppPlaylist("p${playlists.size + 1}", title, newDesc.trim().ifBlank { "Custom playlist" }, trendingTracks.take(4))
+                                val nextId = (playlists.mapNotNull { it.id.removePrefix("p").toIntOrNull() }.maxOrNull() ?: 0) + 1
+                                val created = AppPlaylist("p$nextId", title, newDesc.trim().ifBlank { "Custom playlist" }, trendingTracks.take(4))
                                 playlists = listOf(created) + playlists
                                 repository.savePlaylists(playlists)
                                 showCreatePlaylistModal = false

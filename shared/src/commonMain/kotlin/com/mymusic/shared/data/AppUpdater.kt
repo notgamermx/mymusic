@@ -3,6 +3,7 @@ package com.mymusic.shared.data
 import com.mymusic.shared.platform.PlatformServices
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -40,9 +41,18 @@ class AppUpdater {
     private val allReleasesApiUrl = "https://api.github.com/repos/notgamermx/mymusic/releases?per_page=5"
 
     private val client = HttpClient {
+        install(HttpTimeout) {
+            connectTimeoutMillis = 10_000L
+            requestTimeoutMillis = 15_000L
+            socketTimeoutMillis = 15_000L
+        }
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true; isLenient = true })
         }
+    }
+
+    fun close() {
+        client.close()
     }
 
     private suspend fun fetchLatestRelease(): GitHubReleaseDto? {
@@ -93,15 +103,7 @@ class AppUpdater {
                 )
             )
         } catch (e: Exception) {
-            Result.success(
-                UpdateInfo(
-                    currentVersion = current,
-                    latestVersion = current,
-                    isUpdateAvailable = false,
-                    releaseNotes = "Unable to check for updates: ${e.message ?: "network or release API error"}",
-                    downloadUrl = null
-                )
-            )
+            Result.failure(e)
         }
     }
 
@@ -136,8 +138,8 @@ class AppUpdater {
     fun installUpdate(path: String): Boolean = PlatformServices.installUpdatePackage(path)
 
     internal fun compareSemver(a: String, b: String): Int {
-        val pa = a.split(".").map { it.toIntOrNull() ?: 0 }
-        val pb = b.split(".").map { it.toIntOrNull() ?: 0 }
+        val pa = a.substringBefore("-").substringBefore("+").split(".").map { it.toIntOrNull() ?: 0 }
+        val pb = b.substringBefore("-").substringBefore("+").split(".").map { it.toIntOrNull() ?: 0 }
         val maxLen = maxOf(pa.size, pb.size)
         for (i in 0 until maxLen) {
             val va = pa.getOrElse(i) { 0 }

@@ -47,7 +47,7 @@ async function loadRelease() {
       primaryBtn.href = apk.browser_download_url;
       if (primaryLabel) primaryLabel.textContent = "DOWNLOAD NOW";
       if (releaseMeta) {
-        releaseMeta.textContent = `Android APK · ${tag} · ${formatSize(apk.size)}`;
+        releaseMeta.textContent = ["Android APK", tag, formatSize(apk.size)].filter(Boolean).join(" · ");
       }
     } else if (releaseMeta) {
       releaseMeta.textContent = `Latest release ${tag} available on GitHub`;
