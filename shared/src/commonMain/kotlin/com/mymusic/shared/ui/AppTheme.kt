@@ -1,5 +1,11 @@
 package com.mymusic.shared.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,12 +16,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -151,6 +160,48 @@ fun resolveAppTheme(
 }
 
 @Composable
+fun PlayingEqualizerBars(
+    color: Color,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition()
+    val bar1 by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse)
+    )
+    val bar2 by transition.animateFloat(
+        initialValue = 0.9f,
+        targetValue = 0.2f,
+        animationSpec = infiniteRepeatable(tween(340, easing = FastOutSlowInEasing), RepeatMode.Reverse)
+    )
+    val bar3 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(tween(500, easing = FastOutSlowInEasing), RepeatMode.Reverse)
+    )
+
+    val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.3f, 0.45f, 0.3f)
+
+    Row(
+        modifier = modifier.height(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        heights.forEach { frac ->
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight(frac)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
+@Composable
 fun TrackArtwork(
     artworkUrl: String?,
     accent: Color,
@@ -162,7 +213,14 @@ fun TrackArtwork(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius.dp))
-            .background(elevated),
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.20f),
+                        elevated
+                    )
+                )
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -192,7 +250,8 @@ fun StudioTrackRow(
     downloadProgress: Float?,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onToggleDownload: () -> Unit
+    onToggleDownload: () -> Unit,
+    isPlaying: Boolean = false
 ) {
     val palette = theme.palette
     val accent = theme.accent
@@ -203,40 +262,96 @@ fun StudioTrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(radius.dp))
-            .background(if (isCurrent) palette.elevated else palette.surface.copy(alpha = 0.7f))
-            .border(1.dp, if (isCurrent) accent else palette.border.copy(alpha = 0.5f), RoundedCornerShape(radius.dp))
+            .background(
+                if (isCurrent) {
+                    Brush.horizontalGradient(
+                        listOf(accent.copy(alpha = 0.16f), palette.elevated)
+                    )
+                } else {
+                    Brush.horizontalGradient(
+                        listOf(palette.surface.copy(alpha = 0.78f), palette.surface.copy(alpha = 0.65f))
+                    )
+                }
+            )
+            .border(
+                width = 1.dp,
+                color = if (isCurrent) accent.copy(alpha = 0.75f) else palette.border.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(radius.dp)
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 8.dp),
+            .padding(horizontal = 10.dp, vertical = if (compact) 6.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TrackArtwork(
-            artworkUrl = track.artworkUrl,
-            accent = accent,
-            elevated = palette.elevated,
-            modifier = Modifier.size(if (compact) 40.dp else 48.dp),
-            cornerRadius = (radius - 2).coerceAtLeast(4),
-            iconSize = 18
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = if (isCurrent) accent else palette.textPrimary
+        Box(contentAlignment = Alignment.Center) {
+            TrackArtwork(
+                artworkUrl = track.artworkUrl,
+                accent = accent,
+                elevated = palette.elevated,
+                modifier = Modifier.size(if (compact) 42.dp else 48.dp),
+                cornerRadius = (radius - 2).coerceAtLeast(4),
+                iconSize = 18
             )
+            if (isCurrent) {
+                Box(
+                    modifier = Modifier
+                        .size(if (compact) 42.dp else 48.dp)
+                        .clip(RoundedCornerShape((radius - 2).coerceAtLeast(4).dp))
+                        .background(Color.Black.copy(alpha = 0.52f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlayingEqualizerBars(color = accent, isPlaying = isPlaying)
+                }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = track.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    color = if (isCurrent) accent else palette.textPrimary,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (track.provider == "youtube") {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFFFF0033).copy(alpha = 0.16f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = "YT",
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFF4D6D)
+                        )
+                    }
+                }
+            }
             Text(
-                text = "${track.artist} • ${formatDurationSeconds(track.durationSeconds)}",
+                text = buildString {
+                    append(track.artist)
+                    if (track.genre.isNotBlank() && track.genre != "YouTube Music") {
+                        append(" • ")
+                        append(track.genre)
+                    }
+                    if (track.durationSeconds > 0) {
+                        append(" • ")
+                        append(formatDurationSeconds(track.durationSeconds))
+                    }
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 color = palette.textSecondary
             )
         }
         if (downloadProgress != null) {
-            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(
                     progress = { downloadProgress },
                     modifier = Modifier.size(18.dp),
@@ -245,21 +360,21 @@ fun StudioTrackRow(
                 )
             }
         } else {
-            IconButton(onClick = onToggleDownload, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onToggleDownload, modifier = Modifier.size(34.dp)) {
                 Icon(
                     imageVector = if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download,
                     contentDescription = "Download",
                     tint = if (isDownloaded) accent else palette.textSecondary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
-        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(32.dp)) {
+        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(34.dp)) {
             Icon(
                 imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 contentDescription = "Favorite",
                 tint = if (isFavorite) accent else palette.textSecondary,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
@@ -275,7 +390,7 @@ fun SmallIconBox(
 ) {
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(36.dp)
             .clip(RoundedCornerShape(radius.dp))
             .background(palette.surface)
             .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
@@ -303,16 +418,17 @@ fun ModalBottomOverlay(
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = (radius + 6).dp, topEnd = (radius + 6).dp))
+                .clip(RoundedCornerShape(topStart = (radius + 8).dp, topEnd = (radius + 8).dp))
                 .background(palette.surface)
-                .border(1.dp, palette.border, RoundedCornerShape(topStart = (radius + 6).dp, topEnd = (radius + 6).dp))
+                .border(1.dp, palette.border, RoundedCornerShape(topStart = (radius + 8).dp, topEnd = (radius + 8).dp))
                 .clickable(enabled = false) {}
-                .padding(16.dp),
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                 IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Default.Close, null, tint = palette.textSecondary)
                 }
@@ -323,13 +439,15 @@ fun ModalBottomOverlay(
 }
 
 fun formatDurationSeconds(seconds: Int): String {
-    val mins = seconds / 60
-    val secs = seconds % 60
+    val safe = seconds.coerceAtLeast(0)
+    val mins = safe / 60
+    val secs = safe % 60
     return "$mins:${secs.toString().padStart(2, '0')}"
 }
 
 fun formatClock(totalSeconds: Int): String {
-    val mins = totalSeconds / 60
-    val secs = totalSeconds % 60
+    val safe = totalSeconds.coerceAtLeast(0)
+    val mins = safe / 60
+    val secs = safe % 60
     return "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
 }

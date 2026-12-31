@@ -1,10 +1,15 @@
 package com.mymusic.shared.player
 
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.mymusic.shared.platform.AndroidAppContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,9 +23,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Android playback backed by Media3. A single player instance is reused and
- * recovered after transient network failures instead of leaving the app with
- * an unrecoverable MediaPlayer error state.
+ * Android playback backed by Media3 ExoPlayer with cross-protocol redirect support,
+ * proper music audio attributes / audio focus, and automatic transient-error recovery.
  */
 actual class AudioPlayer {
     private val _state = MutableStateFlow(PlaybackState())
@@ -31,6 +35,7 @@ actual class AudioPlayer {
     private var positionJob: Job? = null
     private var retryJob: Job? = null
     private var currentUrl: String? = null
+    private var currentVolume: Float = 1f
     private var retryCount = 0
 
     private val listener = object : Player.Listener {
@@ -38,13 +43,19 @@ actual class AudioPlayer {
             val active = exoPlayer ?: return
             when (playbackState) {
                 Player.STATE_BUFFERING -> {
-                    _state.value = _state.value.copy(isLoading = true, isPlaying = false, error = null)
+                    _state.value = _state.value.copy(
+                        isLoading = true,
+                        isPlaying = false,
+                        isCompleted = false,
+                        error = null
+                    )
                 }
                 Player.STATE_READY -> {
                     retryCount = 0
                     _state.value = _state.value.copy(
                         isLoading = false,
                         isPlaying = active.isPlaying,
+                        isCompleted = false,
                         currentPositionMs = active.currentPosition.coerceAtLeast(0L),
                         durationMs = active.duration.takeIf { it >= 0L } ?: 0L,
                         error = null
@@ -56,11 +67,12 @@ actual class AudioPlayer {
                     _state.value = _state.value.copy(
                         isLoading = false,
                         isPlaying = false,
+                        isCompleted = true,
                         currentPositionMs = _state.value.durationMs
                     )
                 }
                 Player.STATE_IDLE -> {
-                    if (currentUrl == null) _state.value = PlaybackState()
+                    if (currentUrl == null) _state.value = PlaybackState(volume = currentVolume)
                 }
             }
         }
@@ -80,13 +92,27 @@ actual class AudioPlayer {
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun ensurePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
         val context = AndroidAppContext.appContext.applicationContext
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setUserAgent("MyMusic/1.0")
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
         return ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
             .also { player ->
-                player.setAudioAttributes(AudioAttributes.DEFAULT, true)
+                player.setAudioAttributes(audioAttributes, true)
+                player.volume = currentVolume
                 player.addListener(listener)
                 exoPlayer = player
             }
@@ -94,14 +120,14 @@ actual class AudioPlayer {
 
     actual fun play(url: String) {
         if (url.isBlank()) {
-            _state.value = PlaybackState(error = "No playable stream URL was provided")
+            _state.value = PlaybackState(volume = currentVolume, error = "No playable stream URL was provided")
             return
         }
         retryJob?.cancel()
         positionJob?.cancel()
         retryCount = 0
         currentUrl = url
-        _state.value = PlaybackState(isLoading = true)
+        _state.value = PlaybackState(isLoading = true, volume = currentVolume)
 
         try {
             val player = ensurePlayer()
@@ -111,14 +137,17 @@ actual class AudioPlayer {
             player.prepare()
             player.playWhenReady = true
         } catch (error: Exception) {
-            _state.value = PlaybackState(error = error.message ?: "Failed to start playback")
+            _state.value = PlaybackState(
+                volume = currentVolume,
+                error = error.message ?: "Failed to start playback"
+            )
         }
     }
 
     private fun retryPlayback(error: PlaybackException) {
         val active = exoPlayer ?: return
         val url = currentUrl ?: run {
-            _state.value = PlaybackState(error = error.message ?: "Playback failed")
+            _state.value = PlaybackState(volume = currentVolume, error = error.message ?: "Playback failed")
             return
         }
 
@@ -195,6 +224,13 @@ actual class AudioPlayer {
         _state.value = _state.value.copy(currentPositionMs = positionMs.coerceAtLeast(0L))
     }
 
+    actual fun setVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        currentVolume = clamped
+        exoPlayer?.volume = clamped
+        _state.value = _state.value.copy(volume = clamped)
+    }
+
     actual fun stop() {
         retryJob?.cancel()
         retryJob = null
@@ -204,7 +240,7 @@ actual class AudioPlayer {
         currentUrl = null
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
-        _state.value = PlaybackState()
+        _state.value = PlaybackState(volume = currentVolume)
     }
 
     actual fun release() {

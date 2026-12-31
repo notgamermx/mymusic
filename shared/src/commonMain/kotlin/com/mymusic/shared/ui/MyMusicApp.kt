@@ -18,27 +18,34 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mymusic.shared.data.*
 import com.mymusic.shared.platform.PlatformServices
 import com.mymusic.shared.player.AudioPlayer
+import com.mymusic.shared.player.PlaybackState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -287,6 +294,33 @@ fun MyMusicApp() {
         playTrack(list[prevIdx], list)
     }
 
+    // Auto-advance or repeat when a track finishes naturally
+    LaunchedEffect(playbackState.isCompleted, currentTrack?.id) {
+        if (playbackState.isCompleted && currentTrack != null) {
+            when (repeatMode) {
+                "one" -> playTrack(currentTrack!!, queue)
+                "all" -> playNext()
+                else -> {
+                    val list = queue.ifEmpty { trendingTracks }
+                    val idx = list.indexOfFirst { it.id == currentTrack?.id }
+                    if (idx in 0 until list.lastIndex) {
+                        playTrack(list[idx + 1], list)
+                    }
+                }
+            }
+        }
+    }
+
+    fun togglePlayPauseFor(track: Track) {
+        if (playbackState.isPlaying) {
+            player.pause()
+        } else if (playbackState.error == null && !playbackState.isCompleted && playbackState.currentPositionMs > 0L) {
+            player.resume()
+        } else {
+            playTrack(track, queue)
+        }
+    }
+
     fun toggleFavorite(track: Track) {
         favorites = if (favorites.any { it.id == track.id }) {
             favorites.filterNot { it.id == track.id }
@@ -363,93 +397,31 @@ fun MyMusicApp() {
     }
 
     MaterialTheme(colorScheme = colorScheme) {
-        Box(modifier = Modifier.fillMaxSize().background(palette.appBg)) {
-            Scaffold(
-                containerColor = palette.appBg,
-                bottomBar = {
-                    Column {
-                        statusBanner?.let { msg ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                                    .clip(RoundedCornerShape(radius.dp))
-                                    .background(palette.elevated)
-                                    .border(1.dp, accent, RoundedCornerShape(radius.dp))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(msg, fontSize = 12.sp, color = palette.textPrimary, modifier = Modifier.weight(1f))
-                                IconButton(onClick = { statusBanner = null }, modifier = Modifier.size(22.dp)) {
-                                    Icon(Icons.Default.Close, null, tint = palette.textSecondary, modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        }
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(palette.appBg)) {
+            val isWideScreen = maxWidth >= 760.dp
 
-                        currentTrack?.let { track ->
-                            StudioMiniPlayer(
-                                track = track,
-                                theme = theme,
-                                isPlaying = playbackState.isPlaying,
-                                isLoading = playbackState.isLoading,
-                                isFavorite = favorites.any { it.id == track.id },
-                                isDownloaded = downloads.containsKey(track.id),
-                                downloadProgress = downloadProgressMap[track.id],
-                                onClick = { showNowPlaying = true },
-                                onToggleDownload = { toggleDownload(track) },
-                                onToggleFavorite = { toggleFavorite(track) },
-                                onPlayPause = {
-                                    if (playbackState.isPlaying) player.pause()
-                                    else if (playbackState.error != null || playbackState.currentPositionMs <= 0L) playTrack(track, queue)
-                                    else player.resume()
-                                }
-                            )
-                        }
-
-                        NavigationBar(
-                            containerColor = palette.surface,
-                            tonalElevation = 0.dp
-                        ) {
-                            MainNavTab.entries.forEach { tab ->
-                                val selected = selectedTab == tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = {
-                                        selectedTab = tab
-                                        activePlaylistDetail = null
-                                    },
-                                    icon = {
-                                        Icon(
-                                            tab.icon,
-                                            contentDescription = tab.label,
-                                            tint = if (selected) accent else palette.textSecondary
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            tab.label,
-                                            fontSize = 10.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) accent else palette.textSecondary
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        indicatorColor = accent.copy(alpha = 0.14f)
-                                    )
+            @Composable
+            fun MainTabContent(modifier: Modifier = Modifier) {
+                Box(
+                    modifier = modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    accent.copy(alpha = if (palette.isLight) 0.08f else 0.11f),
+                                    palette.appBg,
+                                    palette.appBg
                                 )
-                            }
-                        }
-                    }
-                }
-            ) { padding ->
-                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                            )
+                        )
+                ) {
                     if (activePlaylistDetail != null) {
                         val pl = activePlaylistDetail!!
                         PlaylistDetailScreen(
                             playlist = pl,
                             theme = theme,
                             currentTrack = currentTrack,
+                            isPlaying = playbackState.isPlaying,
                             favorites = favorites,
                             downloads = downloads,
                             downloadProgressMap = downloadProgressMap,
@@ -482,8 +454,10 @@ fun MyMusicApp() {
                                 sleepTimerActive = sleepRemainingSec > 0,
                                 theme = theme,
                                 currentTrack = currentTrack,
+                                isPlaying = playbackState.isPlaying,
                                 isLoading = isLoading,
                                 errorMessage = errorMessage,
+                                showTopBarBrand = !isWideScreen,
                                 onOpenSession = { showSessionSheet = true },
                                 onOpenTheme = { showThemeSheet = true },
                                 onOpenSleepTimer = { showSleepTimerSheet = true },
@@ -525,6 +499,7 @@ fun MyMusicApp() {
                                 results = searchResults,
                                 theme = theme,
                                 currentTrack = currentTrack,
+                                isPlaying = playbackState.isPlaying,
                                 favorites = favorites,
                                 downloads = downloads,
                                 downloadProgressMap = downloadProgressMap,
@@ -545,6 +520,7 @@ fun MyMusicApp() {
                                 onSelectSort = { librarySort = it },
                                 theme = theme,
                                 currentTrack = currentTrack,
+                                isPlaying = playbackState.isPlaying,
                                 onOpenCreatePlaylist = { showCreatePlaylistModal = true },
                                 onOpenPlaylist = { activePlaylistDetail = it },
                                 onPlayAllLiked = { shuffle ->
@@ -633,6 +609,147 @@ fun MyMusicApp() {
                 }
             }
 
+            if (isWideScreen) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        DesktopSidebar(
+                            theme = theme,
+                            selectedTab = selectedTab,
+                            playlists = playlists,
+                            activePlaylistId = activePlaylistDetail?.id,
+                            favoritesCount = favorites.size,
+                            downloadsCount = downloads.size,
+                            sessionSeconds = sessionSeconds,
+                            collaborativeSession = collaborativeSession,
+                            sleepTimerActive = sleepRemainingSec > 0,
+                            onSelectTab = { tab ->
+                                selectedTab = tab
+                                activePlaylistDetail = null
+                            },
+                            onOpenPlaylist = { pl -> activePlaylistDetail = pl },
+                            onOpenCreatePlaylist = { showCreatePlaylistModal = true },
+                            onOpenSession = { showSessionSheet = true },
+                            onOpenTheme = { showThemeSheet = true },
+                            onOpenSleepTimer = { showSleepTimerSheet = true }
+                        )
+                        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            statusBanner?.let { msg ->
+                                StatusBannerBar(
+                                    message = msg,
+                                    theme = theme,
+                                    onDismiss = { statusBanner = null }
+                                )
+                            }
+                            MainTabContent(modifier = Modifier.weight(1f))
+                        }
+                    }
+
+                    currentTrack?.let { track ->
+                        DesktopPlayerBar(
+                            track = track,
+                            theme = theme,
+                            playbackState = playbackState,
+                            isFavorite = favorites.any { it.id == track.id },
+                            isDownloaded = downloads.containsKey(track.id),
+                            downloadProgress = downloadProgressMap[track.id],
+                            isShuffle = isShuffle,
+                            repeatMode = repeatMode,
+                            onOpenNowPlaying = { showNowPlaying = true },
+                            onOpenLyrics = {
+                                playerSubView = "lyrics"
+                                showNowPlaying = true
+                            },
+                            onOpenQueue = {
+                                playerSubView = "queue"
+                                showNowPlaying = true
+                            },
+                            onPlayPause = { togglePlayPauseFor(track) },
+                            onNext = ::playNext,
+                            onPrev = ::playPrev,
+                            onSeekTo = { ms -> player.seekTo(ms) },
+                            onVolumeChange = { vol -> player.setVolume(vol) },
+                            onToggleShuffle = { isShuffle = !isShuffle },
+                            onToggleRepeat = {
+                                repeatMode = when (repeatMode) {
+                                    "off" -> "all"
+                                    "all" -> "one"
+                                    else -> "off"
+                                }
+                            },
+                            onToggleFavorite = { toggleFavorite(track) },
+                            onToggleDownload = { toggleDownload(track) }
+                        )
+                    }
+                }
+            } else {
+                Scaffold(
+                    containerColor = palette.appBg,
+                    bottomBar = {
+                        Column {
+                            statusBanner?.let { msg ->
+                                StatusBannerBar(
+                                    message = msg,
+                                    theme = theme,
+                                    onDismiss = { statusBanner = null }
+                                )
+                            }
+
+                            currentTrack?.let { track ->
+                                StudioMiniPlayer(
+                                    track = track,
+                                    theme = theme,
+                                    playbackState = playbackState,
+                                    isFavorite = favorites.any { it.id == track.id },
+                                    isDownloaded = downloads.containsKey(track.id),
+                                    downloadProgress = downloadProgressMap[track.id],
+                                    onClick = { showNowPlaying = true },
+                                    onToggleDownload = { toggleDownload(track) },
+                                    onToggleFavorite = { toggleFavorite(track) },
+                                    onPlayPause = { togglePlayPauseFor(track) },
+                                    onNext = ::playNext
+                                )
+                            }
+
+                            NavigationBar(
+                                containerColor = palette.surface,
+                                tonalElevation = 0.dp
+                            ) {
+                                MainNavTab.entries.forEach { tab ->
+                                    val selected = selectedTab == tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = {
+                                            selectedTab = tab
+                                            activePlaylistDetail = null
+                                        },
+                                        icon = {
+                                            Icon(
+                                                tab.icon,
+                                                contentDescription = tab.label,
+                                                tint = if (selected) accent else palette.textSecondary
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                tab.label,
+                                                fontSize = 10.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) accent else palette.textSecondary
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            indicatorColor = accent.copy(alpha = 0.14f)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                ) { padding ->
+                    MainTabContent(modifier = Modifier.padding(padding))
+                }
+            }
+
             // Full-Screen Now Playing Sheet (with Artwork, Lyrics Viewer & Queue)
             AnimatedVisibility(
                 visible = showNowPlaying && currentTrack != null,
@@ -666,11 +783,9 @@ fun MyMusicApp() {
                         onSelectSubView = { playerSubView = it },
                         onToggleFavorite = { toggleFavorite(track) },
                         onToggleDownload = { toggleDownload(track) },
-                        onPlayPause = {
-                            if (playbackState.isPlaying) player.pause()
-                            else if (playbackState.error == null && playbackState.currentPositionMs > 0L) player.resume()
-                            else playTrack(track, queue)
-                        },
+                        onPlayPause = { togglePlayPauseFor(track) },
+                        onRetry = { playTrack(track, queue) },
+                        onVolumeChange = { vol -> player.setVolume(vol) },
                         onNext = ::playNext,
                         onPrev = ::playPrev,
                         onToggleShuffle = { isShuffle = !isShuffle },
@@ -886,8 +1001,10 @@ private fun PersonalizedHomeScreen(
     sleepTimerActive: Boolean,
     theme: ResolvedTheme,
     currentTrack: Track?,
+    isPlaying: Boolean,
     isLoading: Boolean,
     errorMessage: String?,
+    showTopBarBrand: Boolean,
     onOpenSession: () -> Unit,
     onOpenTheme: () -> Unit,
     onOpenSleepTimer: () -> Unit,
@@ -944,48 +1061,141 @@ private fun PersonalizedHomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showTopBarBrand) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(if (theme.pillButtons) 14.dp else 8.dp))
+                                    .background(accent),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.GraphicEq, null, tint = accentContrast, modifier = Modifier.size(18.dp))
+                            }
+                            Text("MyMusic", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                        }
+                        Text(theme.brandTag, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = accent, letterSpacing = 1.2.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(if (theme.pillButtons) 20.dp else radius.dp))
+                                .background(palette.surface)
+                                .border(1.dp, palette.border, RoundedCornerShape(if (theme.pillButtons) 20.dp else radius.dp))
+                                .clickable(onClick = onOpenSession)
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF10B981)))
+                            Text(
+                                if (collaborativeSession) "Live · 3" else formatClock(sessionSeconds),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = palette.textPrimary
+                            )
+                        }
+                        SmallIconBox(Icons.Default.Palette, accent, palette, radius, onOpenTheme)
+                        SmallIconBox(Icons.Default.AccessTime, if (sleepTimerActive) accent else palette.textSecondary, palette, radius, onOpenSleepTimer)
+                    }
+                }
+            }
+        }
+
+        val heroTrack = currentTrack ?: listeningHistory.firstOrNull() ?: filtered.firstOrNull()
+        if (heroTrack != null) {
+            item {
+                val heroBadge = when {
+                    currentTrack?.id == heroTrack.id && isPlaying -> "NOW PLAYING"
+                    listeningHistory.firstOrNull()?.id == heroTrack.id -> "CONTINUE LISTENING"
+                    else -> "FEATURED TRENDING"
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape((radius + 4).dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    accent.copy(alpha = if (palette.isLight) 0.18f else 0.24f),
+                                    palette.elevated,
+                                    palette.surface
+                                )
+                            )
+                        )
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape((radius + 4).dp))
+                        .clickable { onPlayTrack(heroTrack, filtered.ifEmpty { listOf(heroTrack) }) }
+                        .padding(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        TrackArtwork(
+                            artworkUrl = heroTrack.artworkUrl,
+                            accent = accent,
+                            elevated = palette.surface,
+                            modifier = Modifier.size(84.dp),
+                            cornerRadius = radius,
+                            iconSize = 32
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (currentTrack?.id == heroTrack.id && isPlaying) {
+                                    PlayingEqualizerBars(color = accent, isPlaying = true)
+                                }
+                                Text(
+                                    heroBadge,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                            Text(
+                                heroTrack.title,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                buildString {
+                                    append(heroTrack.artist)
+                                    if (heroTrack.genre.isNotBlank()) append(" • ${heroTrack.genre}")
+                                },
+                                fontSize = 12.5.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(if (theme.pillButtons) 14.dp else 8.dp))
-                                .background(accent),
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                                .clickable { onPlayTrack(heroTrack, filtered.ifEmpty { listOf(heroTrack) }) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.GraphicEq, null, tint = accentContrast, modifier = Modifier.size(18.dp))
+                            Icon(
+                                if (currentTrack?.id == heroTrack.id && isPlaying) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
+                                contentDescription = "Play Featured",
+                                tint = accentContrast,
+                                modifier = Modifier.size(26.dp)
+                            )
                         }
-                        Text("MyMusic", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                     }
-                    Text(theme.brandTag, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = accent, letterSpacing = 1.2.sp)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(if (theme.pillButtons) 20.dp else radius.dp))
-                            .background(palette.surface)
-                            .border(1.dp, palette.border, RoundedCornerShape(if (theme.pillButtons) 20.dp else radius.dp))
-                            .clickable(onClick = onOpenSession)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF10B981)))
-                        Text(
-                            if (collaborativeSession) "Live · 3" else formatClock(sessionSeconds),
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = palette.textPrimary
-                        )
-                    }
-                    SmallIconBox(Icons.Default.Palette, accent, palette, radius, onOpenTheme)
-                    SmallIconBox(Icons.Default.AccessTime, if (sleepTimerActive) accent else palette.textSecondary, palette, radius, onOpenSleepTimer)
                 }
             }
         }
@@ -1123,6 +1333,7 @@ private fun PersonalizedHomeScreen(
                     track = track,
                     theme = theme,
                     isCurrent = currentTrack?.id == track.id,
+                    isPlaying = currentTrack?.id == track.id && isPlaying,
                     isFavorite = favorites.any { it.id == track.id },
                     isDownloaded = downloads.containsKey(track.id),
                     downloadProgress = downloadProgressMap[track.id],
@@ -1178,6 +1389,7 @@ private fun ImprovedSearchScreen(
     results: SearchResultsGroup?,
     theme: ResolvedTheme,
     currentTrack: Track?,
+    isPlaying: Boolean,
     favorites: List<Track>,
     downloads: Map<String, DownloadedTrackEntry>,
     downloadProgressMap: Map<String, Float>,
@@ -1201,12 +1413,12 @@ private fun ImprovedSearchScreen(
     }
 
     val categories = listOf(
-        "Lo-Fi & Beats" to Color(0xFF451A03),
-        "Instrumental" to Color(0xFF1E293B),
-        "Acoustic" to Color(0xFF14332A),
-        "Deep Focus" to Color(0xFF1E3A5F),
-        "Electronic" to Color(0xFF7C2D12),
-        "Ambient" to Color(0xFF29211D)
+        Triple("Lo-Fi & Beats", listOf(Color(0xFF92400E), Color(0xFF451A03)), Icons.Default.Headphones),
+        Triple("Instrumental", listOf(Color(0xFF334155), Color(0xFF0F172A)), Icons.Default.Piano),
+        Triple("Acoustic", listOf(Color(0xFF065F46), Color(0xFF022C22)), Icons.Default.MusicNote),
+        Triple("Deep Focus", listOf(Color(0xFF1D4ED8), Color(0xFF1E3A8A)), Icons.Default.AutoAwesome),
+        Triple("Electronic", listOf(Color(0xFFC2410C), Color(0xFF7C2D12)), Icons.Default.Bolt),
+        Triple("Ambient", listOf(Color(0xFF6D28D9), Color(0xFF2E1065)), Icons.Default.Waves)
     )
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -1216,8 +1428,15 @@ private fun ImprovedSearchScreen(
             value = query,
             onValueChange = onQueryChange,
             interactionSource = interactionSource,
-            placeholder = { Text("Search original songs, artists, or moods...", color = palette.textSecondary, fontSize = 13.sp) },
+            placeholder = { Text("Search songs, artists, or moods (press Enter)...", color = palette.textSecondary, fontSize = 13.sp) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    focusManager.clearFocus()
+                    onSearch(query)
+                }
+            ),
             shape = RoundedCornerShape(if (theme.pillButtons) 24.dp else radius.dp),
             trailingIcon = {
                 Row {
@@ -1275,25 +1494,37 @@ private fun ImprovedSearchScreen(
             Text("BROWSE CATEGORIES", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
             Spacer(Modifier.height(8.dp))
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                columns = GridCells.Adaptive(minSize = 160.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(categories) { (name, bg) ->
+                items(categories) { (name, colors, icon) ->
                     Box(
                         modifier = Modifier
-                            .height(78.dp)
-                            .clip(RoundedCornerShape(radius.dp))
-                            .background(bg)
-                            .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
+                            .height(86.dp)
+                            .clip(RoundedCornerShape((radius + 2).dp))
+                            .background(Brush.linearGradient(colors))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape((radius + 2).dp))
                             .clickable {
                                 focusManager.clearFocus()
                                 onQueryChange(name)
                                 onSearch(name)
                             }
-                            .padding(12.dp)
+                            .padding(14.dp)
                     ) {
-                        Text(name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color.White)
+                        Text(
+                            name,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.TopStart)
+                        )
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.28f),
+                            modifier = Modifier.size(34.dp).align(Alignment.BottomEnd)
+                        )
                     }
                 }
             }
@@ -1310,6 +1541,7 @@ private fun ImprovedSearchScreen(
                             track = track,
                             theme = theme,
                             isCurrent = currentTrack?.id == track.id,
+                            isPlaying = currentTrack?.id == track.id && isPlaying,
                             isFavorite = favorites.any { it.id == track.id },
                             isDownloaded = downloads.containsKey(track.id),
                             downloadProgress = downloadProgressMap[track.id],
@@ -1329,6 +1561,7 @@ private fun ImprovedSearchScreen(
                             track = track,
                             theme = theme,
                             isCurrent = currentTrack?.id == track.id,
+                            isPlaying = currentTrack?.id == track.id && isPlaying,
                             isFavorite = favorites.any { it.id == track.id },
                             isDownloaded = downloads.containsKey(track.id),
                             downloadProgress = downloadProgressMap[track.id],
@@ -1348,6 +1581,7 @@ private fun ImprovedSearchScreen(
                             track = track,
                             theme = theme,
                             isCurrent = currentTrack?.id == track.id,
+                            isPlaying = currentTrack?.id == track.id && isPlaying,
                             isFavorite = favorites.any { it.id == track.id },
                             isDownloaded = downloads.containsKey(track.id),
                             downloadProgress = downloadProgressMap[track.id],
@@ -1380,6 +1614,7 @@ private fun CentralLibraryScreen(
     onSelectSort: (String) -> Unit,
     theme: ResolvedTheme,
     currentTrack: Track?,
+    isPlaying: Boolean,
     onOpenCreatePlaylist: () -> Unit,
     onOpenPlaylist: (AppPlaylist) -> Unit,
     onPlayAllLiked: (Boolean) -> Unit,
@@ -1531,6 +1766,7 @@ private fun CentralLibraryScreen(
                         track = track,
                         theme = theme,
                         isCurrent = currentTrack?.id == track.id,
+                        isPlaying = currentTrack?.id == track.id && isPlaying,
                         isFavorite = true,
                         isDownloaded = downloads.containsKey(track.id),
                         downloadProgress = downloadProgressMap[track.id],
@@ -1552,6 +1788,7 @@ private fun CentralLibraryScreen(
                             track = track,
                             theme = theme,
                             isCurrent = currentTrack?.id == track.id,
+                            isPlaying = currentTrack?.id == track.id && isPlaying,
                             isFavorite = favorites.any { it.id == track.id },
                             isDownloaded = true,
                             downloadProgress = null,
@@ -1615,6 +1852,7 @@ private fun CentralLibraryScreen(
                         track = track,
                         theme = theme,
                         isCurrent = currentTrack?.id == track.id,
+                        isPlaying = currentTrack?.id == track.id && isPlaying,
                         isFavorite = favorites.any { it.id == track.id },
                         isDownloaded = downloads.containsKey(track.id),
                         downloadProgress = downloadProgressMap[track.id],
@@ -1654,6 +1892,7 @@ private fun PlaylistDetailScreen(
     playlist: AppPlaylist,
     theme: ResolvedTheme,
     currentTrack: Track?,
+    isPlaying: Boolean,
     favorites: List<Track>,
     downloads: Map<String, DownloadedTrackEntry>,
     downloadProgressMap: Map<String, Float>,
@@ -1712,6 +1951,7 @@ private fun PlaylistDetailScreen(
                 track = track,
                 theme = theme,
                 isCurrent = currentTrack?.id == track.id,
+                isPlaying = currentTrack?.id == track.id && isPlaying,
                 isFavorite = favorites.any { it.id == track.id },
                 isDownloaded = downloads.containsKey(track.id),
                 downloadProgress = downloadProgressMap[track.id],
@@ -1724,18 +1964,10 @@ private fun PlaylistDetailScreen(
 }
 
 @Composable
-private fun StudioMiniPlayer(
-    track: Track,
+private fun StatusBannerBar(
+    message: String,
     theme: ResolvedTheme,
-    isPlaying: Boolean,
-    isLoading: Boolean,
-    isFavorite: Boolean,
-    isDownloaded: Boolean,
-    downloadProgress: Float?,
-    onClick: () -> Unit,
-    onToggleDownload: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onPlayPause: () -> Unit
+    onDismiss: () -> Unit
 ) {
     val palette = theme.palette
     val accent = theme.accent
@@ -1747,40 +1979,551 @@ private fun StudioMiniPlayer(
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(radius.dp))
             .background(palette.elevated)
-            .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
-            .clickable(onClick = onClick)
-            .padding(8.dp),
+            .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(radius.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TrackArtwork(track.artworkUrl, accent, palette.surface, Modifier.size(40.dp), cornerRadius = (radius - 2).coerceAtLeast(4), iconSize = 18)
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(track.title, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, fontSize = 11.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.Default.Info, null, tint = accent, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(message, fontSize = 12.sp, color = palette.textPrimary, modifier = Modifier.weight(1f))
+        IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
+            Icon(Icons.Default.Close, null, tint = palette.textSecondary, modifier = Modifier.size(14.dp))
         }
-        if (downloadProgress != null) {
-            CircularProgressIndicator(progress = { downloadProgress }, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = accent)
-        } else {
-            IconButton(onClick = onToggleDownload, modifier = Modifier.size(32.dp)) {
-                Icon(if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download, null, tint = if (isDownloaded) accent else palette.textSecondary, modifier = Modifier.size(16.dp))
-            }
-        }
-        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(32.dp)) {
-            Icon(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFavorite) accent else palette.textSecondary, modifier = Modifier.size(16.dp))
-        }
-        if (isLoading) {
-            CircularProgressIndicator(modifier = Modifier.size(28.dp).padding(4.dp), strokeWidth = 2.dp, color = accent)
-        } else {
+    }
+}
+
+@Composable
+private fun DesktopSidebar(
+    theme: ResolvedTheme,
+    selectedTab: MainNavTab,
+    playlists: List<AppPlaylist>,
+    activePlaylistId: String?,
+    favoritesCount: Int,
+    downloadsCount: Int,
+    sessionSeconds: Int,
+    collaborativeSession: Boolean,
+    sleepTimerActive: Boolean,
+    onSelectTab: (MainNavTab) -> Unit,
+    onOpenPlaylist: (AppPlaylist) -> Unit,
+    onOpenCreatePlaylist: () -> Unit,
+    onOpenSession: () -> Unit,
+    onOpenTheme: () -> Unit,
+    onOpenSleepTimer: () -> Unit
+) {
+    val palette = theme.palette
+    val accent = theme.accent
+    val accentContrast = theme.accentContrast
+    val radius = theme.cornerRadiusDp
+
+    Column(
+        modifier = Modifier
+            .width(236.dp)
+            .fillMaxHeight()
+            .background(palette.surface)
+            .border(1.dp, palette.border.copy(alpha = 0.6f))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Brand Header
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+        ) {
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(RoundedCornerShape(if (theme.pillButtons) 17.dp else (radius - 2).coerceAtLeast(4).dp))
-                    .background(accent)
-                    .clickable(onClick = onPlayPause),
+                    .clip(RoundedCornerShape(if (theme.pillButtons) 17.dp else 9.dp))
+                    .background(accent),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = theme.accentContrast, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.GraphicEq, null, tint = accentContrast, modifier = Modifier.size(20.dp))
             }
+            Column {
+                Text("MyMusic", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                Text(theme.brandTag, fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = accent, letterSpacing = 1.sp)
+            }
+        }
+
+        // Primary Navigation
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            MainNavTab.entries.forEach { tab ->
+                val selected = activePlaylistId == null && selectedTab == tab
+                val shape = RoundedCornerShape(if (theme.pillButtons) 20.dp else radius.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) accent.copy(alpha = 0.45f) else Color.Transparent,
+                            shape = shape
+                        )
+                        .clickable { onSelectTab(tab) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        tab.icon,
+                        contentDescription = tab.label,
+                        tint = if (selected) accent else palette.textSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Text(
+                        tab.label,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) palette.textPrimary else palette.textSecondary
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = palette.border.copy(alpha = 0.6f))
+
+        // Quick Stats
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(radius.dp))
+                    .background(palette.appBg)
+                    .border(1.dp, palette.border.copy(alpha = 0.5f), RoundedCornerShape(radius.dp))
+                    .padding(8.dp)
+            ) {
+                Text("LIKED", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
+                Text("$favoritesCount", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accent)
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(radius.dp))
+                    .background(palette.appBg)
+                    .border(1.dp, palette.border.copy(alpha = 0.5f), RoundedCornerShape(radius.dp))
+                    .padding(8.dp)
+            ) {
+                Text("OFFLINE", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
+                Text("$downloadsCount", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+            }
+        }
+
+        // Playlists Header
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("PLAYLISTS", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary, letterSpacing = 1.sp)
+            IconButton(onClick = onOpenCreatePlaylist, modifier = Modifier.size(24.dp)) {
+                Icon(Icons.Default.Add, contentDescription = "New Playlist", tint = accent, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items(playlists, key = { "side_${it.id}" }) { pl ->
+                val active = activePlaylistId == pl.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(radius.dp))
+                        .background(if (active) palette.elevated else Color.Transparent)
+                        .clickable { onOpenPlaylist(pl) }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.QueueMusic,
+                        contentDescription = null,
+                        tint = if (active) accent else palette.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            pl.name,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) accent else palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text("${pl.tracks.size} tracks", fontSize = 10.sp, color = palette.textSecondary)
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = palette.border.copy(alpha = 0.6f))
+
+        // Session & Quick Controls Footer
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(radius.dp))
+                    .background(palette.appBg)
+                    .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
+                    .clickable(onClick = onOpenSession)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF10B981)))
+                Text(
+                    if (collaborativeSession) "Live · 3" else formatClock(sessionSeconds),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = palette.textPrimary
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SmallIconBox(Icons.Default.Palette, accent, palette, radius, onOpenTheme)
+                SmallIconBox(Icons.Default.AccessTime, if (sleepTimerActive) accent else palette.textSecondary, palette, radius, onOpenSleepTimer)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopPlayerBar(
+    track: Track,
+    theme: ResolvedTheme,
+    playbackState: PlaybackState,
+    isFavorite: Boolean,
+    isDownloaded: Boolean,
+    downloadProgress: Float?,
+    isShuffle: Boolean,
+    repeatMode: String,
+    onOpenNowPlaying: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onToggleRepeat: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleDownload: () -> Unit
+) {
+    val palette = theme.palette
+    val accent = theme.accent
+    val radius = theme.cornerRadiusDp
+    val durationMs = playbackState.durationMs.takeIf { it > 0L } ?: (track.durationSeconds * 1000L).coerceAtLeast(1000L)
+    val liveProgress = (playbackState.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+
+    var isSeeking by remember(track.id) { mutableStateOf(false) }
+    var seekFraction by remember(track.id) { mutableStateOf(liveProgress) }
+    val displayProgress = if (isSeeking) seekFraction else liveProgress
+    var lastNonZeroVolume by remember { mutableStateOf(1f) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.surface)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(86.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Left: Track Info + Like/Download
+            Row(
+                modifier = Modifier.weight(0.30f).clickable(onClick = onOpenNowPlaying),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                TrackArtwork(
+                    artworkUrl = track.artworkUrl,
+                    accent = accent,
+                    elevated = palette.elevated,
+                    modifier = Modifier.size(54.dp),
+                    cornerRadius = radius,
+                    iconSize = 22
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (playbackState.isPlaying) {
+                            PlayingEqualizerBars(color = accent, isPlaying = true)
+                        }
+                        Text(
+                            track.title,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        track.artist,
+                        fontSize = 11.5.sp,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = "Favorite",
+                        tint = if (isFavorite) accent else palette.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (downloadProgress != null) {
+                    CircularProgressIndicator(progress = { downloadProgress }, modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = accent)
+                } else {
+                    IconButton(onClick = onToggleDownload, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download,
+                            contentDescription = "Download",
+                            tint = if (isDownloaded) accent else palette.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Center: Playback Controls + Live Seek Bar
+            Column(
+                modifier = Modifier.weight(0.42f).padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    IconButton(onClick = onToggleShuffle, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Shuffle, null, tint = if (isShuffle) accent else palette.textSecondary, modifier = Modifier.size(17.dp))
+                    }
+                    IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.SkipPrevious, null, tint = palette.textPrimary, modifier = Modifier.size(24.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                            .clickable(onClick = onPlayPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (playbackState.isLoading) {
+                            CircularProgressIndicator(color = theme.accentContrast, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = theme.accentContrast,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.SkipNext, null, tint = palette.textPrimary, modifier = Modifier.size(24.dp))
+                    }
+                    IconButton(onClick = onToggleRepeat, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            if (repeatMode == "one") Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            null,
+                            tint = if (repeatMode != "off") accent else palette.textSecondary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        formatDurationSeconds(((displayProgress * durationMs) / 1000f).toInt()),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.textSecondary
+                    )
+                    Slider(
+                        value = displayProgress,
+                        onValueChange = { frac ->
+                            isSeeking = true
+                            seekFraction = frac
+                        },
+                        onValueChangeFinished = {
+                            isSeeking = false
+                            onSeekTo((seekFraction * durationMs).toLong())
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = palette.border
+                        ),
+                        modifier = Modifier.weight(1f).height(22.dp)
+                    )
+                    Text(
+                        formatDurationSeconds((durationMs / 1000L).toInt()),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+
+            // Right: Lyrics, Queue, Volume, Expand
+            Row(
+                modifier = Modifier.weight(0.28f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
+            ) {
+                IconButton(onClick = onOpenLyrics, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Translate, contentDescription = "Lyrics", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = onOpenQueue, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = {
+                        if (playbackState.volume > 0.01f) {
+                            lastNonZeroVolume = playbackState.volume
+                            onVolumeChange(0f)
+                        } else {
+                            onVolumeChange(lastNonZeroVolume.coerceAtLeast(0.5f))
+                        }
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        if (playbackState.volume <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Volume",
+                        tint = if (playbackState.volume <= 0.01f) palette.textSecondary else accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Slider(
+                    value = playbackState.volume,
+                    onValueChange = { vol ->
+                        if (vol > 0.01f) lastNonZeroVolume = vol
+                        onVolumeChange(vol)
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = accent,
+                        activeTrackColor = accent,
+                        inactiveTrackColor = palette.border
+                    ),
+                    modifier = Modifier.width(86.dp).height(24.dp)
+                )
+                IconButton(onClick = onOpenNowPlaying, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.OpenInFull, contentDescription = "Expand", tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioMiniPlayer(
+    track: Track,
+    theme: ResolvedTheme,
+    playbackState: PlaybackState,
+    isFavorite: Boolean,
+    isDownloaded: Boolean,
+    downloadProgress: Float?,
+    onClick: () -> Unit,
+    onToggleDownload: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit
+) {
+    val palette = theme.palette
+    val accent = theme.accent
+    val radius = theme.cornerRadiusDp
+    val durationMs = playbackState.durationMs.takeIf { it > 0L } ?: (track.durationSeconds * 1000L).coerceAtLeast(1000L)
+    val progress = (playbackState.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(radius.dp))
+            .background(palette.elevated)
+            .border(1.dp, if (playbackState.isPlaying) accent.copy(alpha = 0.5f) else palette.border, RoundedCornerShape(radius.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TrackArtwork(track.artworkUrl, accent, palette.surface, Modifier.size(42.dp), cornerRadius = (radius - 2).coerceAtLeast(4), iconSize = 18)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (playbackState.isPlaying) {
+                        PlayingEqualizerBars(color = accent, isPlaying = true)
+                    }
+                    Text(track.title, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    if (playbackState.isLoading) "Buffering stream..." else track.artist,
+                    fontSize = 11.sp,
+                    color = if (playbackState.isLoading) accent else palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (downloadProgress != null) {
+                CircularProgressIndicator(progress = { downloadProgress }, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = accent)
+            } else {
+                IconButton(onClick = onToggleDownload, modifier = Modifier.size(30.dp)) {
+                    Icon(if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download, null, tint = if (isDownloaded) accent else palette.textSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(30.dp)) {
+                Icon(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFavorite) accent else palette.textSecondary, modifier = Modifier.size(16.dp))
+            }
+            if (playbackState.isLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(28.dp).padding(4.dp), strokeWidth = 2.dp, color = accent)
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(if (theme.pillButtons) 17.dp else (radius - 2).coerceAtLeast(4).dp))
+                        .background(accent)
+                        .clickable(onClick = onPlayPause),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = theme.accentContrast, modifier = Modifier.size(18.dp))
+                }
+            }
+            IconButton(onClick = onNext, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Default.SkipNext, null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+            }
+        }
+        // Real-time thin progress indicator along the bottom of the mini-player
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(palette.border.copy(alpha = 0.45f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .fillMaxHeight()
+                    .background(accent)
+            )
         }
     }
 }
@@ -1790,7 +2533,7 @@ private fun NowPlayingScreen(
     track: Track,
     queue: List<Track>,
     theme: ResolvedTheme,
-    playbackState: com.mymusic.shared.player.PlaybackState,
+    playbackState: PlaybackState,
     isFavorite: Boolean,
     isDownloaded: Boolean,
     downloadProgress: Float?,
@@ -1810,6 +2553,8 @@ private fun NowPlayingScreen(
     onToggleFavorite: () -> Unit,
     onToggleDownload: () -> Unit,
     onPlayPause: () -> Unit,
+    onRetry: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onToggleShuffle: () -> Unit,
@@ -1821,156 +2566,274 @@ private fun NowPlayingScreen(
     val accent = theme.accent
     val radius = theme.cornerRadiusDp
     val durationMs = playbackState.durationMs.takeIf { it > 0L } ?: (track.durationSeconds * 1000L).coerceAtLeast(1000L)
-    val progress = (playbackState.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    val liveProgress = (playbackState.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
-    Column(
+    var isSeeking by remember(track.id) { mutableStateOf(false) }
+    var seekFraction by remember(track.id) { mutableStateOf(liveProgress) }
+    val displayProgress = if (isSeeking) seekFraction else liveProgress
+
+    val sourceLabel = when {
+        isDownloaded -> "Offline File"
+        track.provider == "youtube" -> "YouTube Music"
+        else -> "Audius Stream"
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.appBg)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SmallIconBox(Icons.Default.KeyboardArrowDown, palette.textPrimary, palette, radius, onClose)
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("NOW PLAYING", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
-                Text(if (isDownloaded) "Offline File" else "Audius Stream", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallIconBox(Icons.Default.Radio, Color(0xFF10B981), palette, radius, onOpenSession)
-                SmallIconBox(Icons.AutoMirrored.Filled.PlaylistAdd, palette.textSecondary, palette, radius, onOpenAddToPlaylist)
-            }
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-            when (subView) {
-                "lyrics" -> LyricsViewer(
-                    lines = lyricsLines,
-                    isSynced = isSyncedLyrics,
-                    isLoading = isLoadingLyrics,
-                    currentPositionMs = playbackState.currentPositionMs,
-                    targetLanguage = targetLanguage,
-                    onSelectLanguage = onSelectLanguage,
-                    onSeekToLine = onSeekTo,
-                    theme = theme
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        accent.copy(alpha = if (palette.isLight) 0.22f else 0.28f),
+                        palette.surface,
+                        palette.appBg
+                    )
                 )
-                "queue" -> LazyColumn(
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize()
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SmallIconBox(Icons.Default.KeyboardArrowDown, palette.textPrimary, palette, radius, onClose)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        when {
+                            playbackState.isLoading -> "BUFFERING"
+                            playbackState.isPlaying -> "NOW PLAYING"
+                            playbackState.error != null -> "PLAYBACK ERROR"
+                            else -> "PAUSED"
+                        },
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = if (playbackState.error != null) Color(0xFFEF4444) else accent,
+                        letterSpacing = 1.2.sp
+                    )
+                    Text(sourceLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallIconBox(Icons.Default.Radio, Color(0xFF10B981), palette, radius, onOpenSession)
+                    SmallIconBox(Icons.AutoMirrored.Filled.PlaylistAdd, palette.textSecondary, palette, radius, onOpenAddToPlaylist)
+                }
+            }
+
+            playbackState.error?.let { err ->
+                Row(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
                         .clip(RoundedCornerShape(radius.dp))
-                        .background(palette.surface)
-                        .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .background(Color(0xFFEF4444).copy(alpha = 0.14f))
+                        .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f), RoundedCornerShape(radius.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    item {
-                        Text("Queue (${queue.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = palette.textPrimary, modifier = Modifier.padding(4.dp))
-                    }
-                    itemsIndexed(queue) { idx, qTrack ->
-                        val isCurrent = qTrack.id == track.id
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(radius.dp))
-                                .background(if (isCurrent) palette.elevated else palette.appBg)
-                                .border(1.dp, if (isCurrent) accent else palette.border, RoundedCornerShape(radius.dp))
-                                .clickable { onSelectQueueTrack(qTrack) }
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(qTrack.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (isCurrent) accent else palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(qTrack.artist, fontSize = 10.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            IconButton(onClick = { onMoveQueueItem(idx, -1) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.KeyboardArrowUp, null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
-                            }
-                            IconButton(onClick = { onMoveQueueItem(idx, 1) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.KeyboardArrowDown, null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                    Text(err, fontSize = 11.5.sp, color = palette.textPrimary, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Retry",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        modifier = Modifier.clickable(onClick = onRetry)
+                    )
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                when (subView) {
+                    "lyrics" -> LyricsViewer(
+                        lines = lyricsLines,
+                        isSynced = isSyncedLyrics,
+                        isLoading = isLoadingLyrics,
+                        currentPositionMs = playbackState.currentPositionMs,
+                        targetLanguage = targetLanguage,
+                        onSelectLanguage = onSelectLanguage,
+                        onSeekToLine = onSeekTo,
+                        theme = theme
+                    )
+                    "queue" -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(radius.dp))
+                            .background(palette.surface.copy(alpha = 0.9f))
+                            .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item {
+                            Text("Up Next (${queue.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = palette.textPrimary, modifier = Modifier.padding(4.dp))
+                        }
+                        itemsIndexed(queue) { idx, qTrack ->
+                            val isCurrent = qTrack.id == track.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(radius.dp))
+                                    .background(if (isCurrent) palette.elevated else palette.appBg)
+                                    .border(1.dp, if (isCurrent) accent else palette.border, RoundedCornerShape(radius.dp))
+                                    .clickable { onSelectQueueTrack(qTrack) }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(qTrack.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (isCurrent) accent else palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(qTrack.artist, fontSize = 10.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { onMoveQueueItem(idx, -1) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.KeyboardArrowUp, null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { onMoveQueueItem(idx, 1) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.KeyboardArrowDown, null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                                }
                             }
                         }
                     }
-                }
-                else -> TrackArtwork(track.artworkUrl, accent, palette.elevated, Modifier.size(260.dp), cornerRadius = radius + 4, iconSize = 64)
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(track.title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, fontSize = 13.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (downloadProgress != null) {
-                        CircularProgressIndicator(progress = { downloadProgress }, modifier = Modifier.size(24.dp), strokeWidth = 2.dp, color = accent)
-                    } else {
-                        SmallIconBox(if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download, if (isDownloaded) accent else palette.textSecondary, palette, radius, onToggleDownload)
-                    }
-                    SmallIconBox(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (isFavorite) accent else palette.textSecondary, palette, radius, onToggleFavorite)
-                }
-            }
-
-            // Seek Slider
-            Column {
-                Slider(
-                    value = progress,
-                    onValueChange = { frac -> onSeekTo((frac * durationMs).toLong()) }
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatDurationSeconds((playbackState.currentPositionMs / 1000L).toInt()), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
-                    Text(formatDurationSeconds((durationMs / 1000L).toInt()), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onToggleShuffle) {
-                    Icon(Icons.Default.Shuffle, null, tint = if (isShuffle) accent else palette.textSecondary)
-                }
-                IconButton(onClick = onPrev) {
-                    Icon(Icons.Default.SkipPrevious, null, tint = palette.textPrimary, modifier = Modifier.size(32.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(RoundedCornerShape(if (theme.pillButtons) 29.dp else radius.dp))
-                        .background(accent)
-                        .clickable(onClick = onPlayPause),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (playbackState.isLoading) {
-                        CircularProgressIndicator(color = theme.accentContrast, modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
-                    } else {
-                        Icon(if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = theme.accentContrast, modifier = Modifier.size(30.dp))
+                    else -> Box(
+                        modifier = Modifier
+                            .size(284.dp)
+                            .clip(RoundedCornerShape((radius + 8).dp))
+                            .border(1.5.dp, accent.copy(alpha = 0.45f), RoundedCornerShape((radius + 8).dp))
+                            .padding(6.dp)
+                    ) {
+                        TrackArtwork(
+                            artworkUrl = track.artworkUrl,
+                            accent = accent,
+                            elevated = palette.elevated,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = radius + 4,
+                            iconSize = 68
+                        )
                     }
                 }
-                IconButton(onClick = onNext) {
-                    Icon(Icons.Default.SkipNext, null, tint = palette.textPrimary, modifier = Modifier.size(32.dp))
-                }
-                IconButton(onClick = onToggleRepeat) {
-                    Icon(if (repeatMode == "one") Icons.Default.RepeatOne else Icons.Default.Repeat, null, tint = if (repeatMode != "off") accent else palette.textSecondary)
-                }
             }
 
-            // SubView Switcher: Artwork | Lyrics | Queue
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf("artwork" to "Artwork", "lyrics" to "Lyrics", "queue" to "Queue (${queue.size})").forEach { (id, label) ->
-                    val active = subView == id
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(track.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, fontSize = 13.5.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (downloadProgress != null) {
+                            CircularProgressIndicator(progress = { downloadProgress }, modifier = Modifier.size(24.dp), strokeWidth = 2.dp, color = accent)
+                        } else {
+                            SmallIconBox(if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download, if (isDownloaded) accent else palette.textSecondary, palette, radius, onToggleDownload)
+                        }
+                        SmallIconBox(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (isFavorite) accent else palette.textSecondary, palette, radius, onToggleFavorite)
+                    }
+                }
+
+                // Seek Slider (drag-safe)
+                Column {
+                    Slider(
+                        value = displayProgress,
+                        onValueChange = { frac ->
+                            isSeeking = true
+                            seekFraction = frac
+                        },
+                        onValueChangeFinished = {
+                            isSeeking = false
+                            onSeekTo((seekFraction * durationMs).toLong())
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = palette.border
+                        )
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatDurationSeconds(((displayProgress * durationMs) / 1000f).toInt()), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
+                        Text(formatDurationSeconds((durationMs / 1000L).toInt()), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onToggleShuffle) {
+                        Icon(Icons.Default.Shuffle, null, tint = if (isShuffle) accent else palette.textSecondary)
+                    }
+                    IconButton(onClick = onPrev) {
+                        Icon(Icons.Default.SkipPrevious, null, tint = palette.textPrimary, modifier = Modifier.size(34.dp))
+                    }
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(radius.dp))
-                            .background(if (active) accent.copy(alpha = 0.16f) else palette.surface)
-                            .border(1.dp, if (active) accent else palette.border, RoundedCornerShape(radius.dp))
-                            .clickable { onSelectSubView(id) }
-                            .padding(vertical = 8.dp),
+                            .size(62.dp)
+                            .clip(RoundedCornerShape(if (theme.pillButtons) 31.dp else (radius + 4).dp))
+                            .background(accent)
+                            .clickable(onClick = onPlayPause),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (active) accent else palette.textSecondary)
+                        if (playbackState.isLoading) {
+                            CircularProgressIndicator(color = theme.accentContrast, modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                        } else {
+                            Icon(if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = theme.accentContrast, modifier = Modifier.size(32.dp))
+                        }
+                    }
+                    IconButton(onClick = onNext) {
+                        Icon(Icons.Default.SkipNext, null, tint = palette.textPrimary, modifier = Modifier.size(34.dp))
+                    }
+                    IconButton(onClick = onToggleRepeat) {
+                        Icon(if (repeatMode == "one") Icons.Default.RepeatOne else Icons.Default.Repeat, null, tint = if (repeatMode != "off") accent else palette.textSecondary)
+                    }
+                }
+
+                // Volume Control Strip
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        if (playbackState.volume <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Volume",
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Slider(
+                        value = playbackState.volume,
+                        onValueChange = onVolumeChange,
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = palette.border
+                        ),
+                        modifier = Modifier.weight(1f).height(24.dp)
+                    )
+                    Text(
+                        "${(playbackState.volume * 100).toInt()}%",
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.textSecondary
+                    )
+                }
+
+                // SubView Switcher: Artwork | Lyrics | Queue
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("artwork" to "Artwork", "lyrics" to "Lyrics", "queue" to "Queue (${queue.size})").forEach { (id, label) ->
+                        val active = subView == id
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(radius.dp))
+                                .background(if (active) accent.copy(alpha = 0.16f) else palette.surface)
+                                .border(1.dp, if (active) accent else palette.border, RoundedCornerShape(radius.dp))
+                                .clickable { onSelectSubView(id) }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (active) accent else palette.textSecondary)
+                        }
                     }
                 }
             }
