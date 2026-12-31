@@ -7,6 +7,11 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -48,31 +53,162 @@ internal data class InvidiousFormat(
     val bitrate: Long = 0L
 )
 
+@Serializable
+internal data class InvidiousSearchItem(
+    val videoId: String = "",
+    val title: String = "Unknown Title",
+    val author: String = "Unknown Artist",
+    val lengthSeconds: Int = 0,
+    val videoThumbnails: List<InvidiousThumbnail> = emptyList()
+)
+
+@Serializable
+internal data class InvidiousThumbnail(
+    val url: String = "",
+    val width: Int = 0
+)
+
+/**
+ * Races multiple mirror base URLs with hedged concurrency and health tracking:
+ * - If a known healthy preferred instance exists, it gets a short head start
+ *   before racing the remaining mirrors in parallel.
+ * - If no preferred instance is known yet, all healthy mirrors race immediately.
+ * - As soon as one mirror succeeds, slower in-flight requests are cancelled and
+ *   the winner is pinned as the new preferred instance.
+ * - Failed mirrors enter a cooldown window so repeated searches stay fast.
+ */
+internal class InstanceRacer(
+    private val instances: List<String>,
+    private val cooldownMillis: Long = 120_000L,
+    private val hedgeDelayMillis: Long = 450L,
+    private val clock: () -> Long = { System.currentTimeMillis() }
+) {
+    private var preferredInstance: String? = null
+    private val failedUntilMillis = mutableMapOf<String, Long>()
+
+    private fun orderedCandidates(): Pair<List<String>, Boolean> {
+        val now = clock()
+        val healthy = instances.filter { (failedUntilMillis[it] ?: 0L) <= now }
+        val pool = healthy.ifEmpty { instances }
+        val preferred = preferredInstance?.takeIf { it in pool }
+        return if (preferred != null) {
+            (listOf(preferred) + pool.filterNot { it == preferred }) to true
+        } else {
+            pool to false
+        }
+    }
+
+    private fun markSuccess(instance: String) {
+        preferredInstance = instance
+        failedUntilMillis.remove(instance)
+    }
+
+    private fun markFailure(instance: String) {
+        if (preferredInstance == instance) preferredInstance = null
+        failedUntilMillis[instance] = clock() + cooldownMillis
+    }
+
+    suspend fun <T> execute(block: suspend (String) -> T): T {
+        val (candidates, hasPreferred) = orderedCandidates()
+        require(candidates.isNotEmpty()) { "No instances configured" }
+
+        return coroutineScope {
+            val results = Channel<Pair<String, Result<T>>>(capacity = candidates.size)
+            val jobs = mutableListOf<kotlinx.coroutines.Job>()
+
+            fun launchCandidate(instance: String) {
+                jobs += launch {
+                    val outcome = try {
+                        Result.success(block(instance))
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                    results.trySend(instance to outcome)
+                }
+            }
+
+            var hedgeLaunched = false
+            var hedgeJob: kotlinx.coroutines.Job? = null
+
+            if (hasPreferred && candidates.size > 1 && hedgeDelayMillis > 0L) {
+                launchCandidate(candidates.first())
+                hedgeJob = launch {
+                    delay(hedgeDelayMillis)
+                    if (!hedgeLaunched) {
+                        hedgeLaunched = true
+                        candidates.drop(1).forEach(::launchCandidate)
+                    }
+                }
+                jobs += hedgeJob
+            } else {
+                hedgeLaunched = true
+                candidates.forEach(::launchCandidate)
+            }
+
+            var remaining = candidates.size
+            var lastError: Throwable? = null
+
+            try {
+                while (remaining > 0) {
+                    val (instance, outcome) = results.receive()
+                    remaining--
+                    if (outcome.isSuccess) {
+                        markSuccess(instance)
+                        jobs.forEach { it.cancel() }
+                        return@coroutineScope outcome.getOrThrow()
+                    } else {
+                        markFailure(instance)
+                        lastError = outcome.exceptionOrNull()
+                        // If the preferred instance failed quickly before hedgeDelay elapsed,
+                        // immediately launch the remaining mirrors instead of waiting.
+                        if (!hedgeLaunched && instance == candidates.first()) {
+                            hedgeLaunched = true
+                            hedgeJob?.cancel()
+                            candidates.drop(1).forEach(::launchCandidate)
+                        }
+                    }
+                }
+            } finally {
+                jobs.forEach { it.cancel() }
+                results.close()
+            }
+
+            throw (lastError as? Exception) ?: IllegalStateException("All instances failed", lastError)
+        }
+    }
+}
+
 /**
  * YouTube-compatible catalogue and stream resolver backed by public Piped /
- * Invidious instances. These instances are community-operated and may be
- * unavailable; callers should treat this provider as optional.
+ * Invidious instances. Uses hedged parallel racing and instance health tracking
+ * to keep searches and stream resolution responsive.
  */
 class PipedApi {
-    private val instances = listOf(
-        "https://pipedapi.adminforge.de",
-        "https://api.piped.private.coffee",
-        "https://pipedapi.leptons.xyz",
-        "https://pipedapi.kavin.rocks"
+    private val pipedRacer = InstanceRacer(
+        instances = listOf(
+            "https://pipedapi.adminforge.de",
+            "https://api.piped.private.coffee",
+            "https://pipedapi.leptons.xyz",
+            "https://pipedapi.kavin.rocks"
+        )
     )
-    private val invidiousInstances = listOf(
-        "https://inv.nadeko.net",
-        "https://invidious.nerdvpn.de",
-        "https://yt.artemislena.eu"
+    private val invidiousRacer = InstanceRacer(
+        instances = listOf(
+            "https://inv.nadeko.net",
+            "https://invidious.nerdvpn.de",
+            "https://yt.artemislena.eu"
+        )
     )
     private val streamUrlCache = StreamUrlCache(ttlMillis = 90_000L)
-    private val cachedSearches = mutableMapOf<Pair<String, Int>, List<Track>>()
+    private val cachedSearches = LinkedHashMap<Pair<String, Int>, List<Track>>()
     private var cachedTrending: List<Track>? = null
     private val client = HttpClient {
         install(HttpTimeout) {
-            connectTimeoutMillis = 8_000L
-            requestTimeoutMillis = 12_000L
-            socketTimeoutMillis = 10_000L
+            connectTimeoutMillis = 3_500L
+            requestTimeoutMillis = 5_500L
+            socketTimeoutMillis = 4_500L
         }
         install(ContentNegotiation) {
             json(Json {
@@ -99,15 +235,50 @@ class PipedApi {
         val key = cleanQuery.lowercase() to limit
         cachedSearches[key]?.let { return it }
 
-        val result = withFallback { baseUrl ->
-            val response: PipedSearchResponse = client.get("$baseUrl/search") {
-                parameter("q", cleanQuery)
-                parameter("filter", "music_songs")
-            }.body()
-            response.items.mapNotNull { it.toTrackOrNull() }.take(limit)
+        var lastError: Exception? = null
+        var result: List<Track> = emptyList()
+
+        try {
+            result = pipedRacer.execute { baseUrl ->
+                val response: PipedSearchResponse = client.get("$baseUrl/search") {
+                    parameter("q", cleanQuery)
+                    parameter("filter", "music_songs")
+                }.body()
+                response.items.mapNotNull { it.toTrackOrNull() }.take(limit)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (error: Exception) {
+            lastError = error
         }
 
-        if (result.isNotEmpty()) cachedSearches[key] = result
+        if (result.isEmpty()) {
+            try {
+                result = invidiousRacer.execute { baseUrl ->
+                    val response: List<InvidiousSearchItem> = client.get("$baseUrl/api/v1/search") {
+                        parameter("q", cleanQuery)
+                        parameter("type", "video")
+                    }.body()
+                    response.mapNotNull { it.toTrackOrNull() }.take(limit)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (error: Exception) {
+                if (lastError == null) lastError = error
+            }
+        }
+
+        if (result.isEmpty() && lastError != null) {
+            throw lastError
+        }
+
+        if (result.isNotEmpty()) {
+            if (cachedSearches.size >= MAX_SEARCH_CACHE_ENTRIES) {
+                val oldestKey = cachedSearches.keys.firstOrNull()
+                if (oldestKey != null) cachedSearches.remove(oldestKey)
+            }
+            cachedSearches[key] = result
+        }
         return result
     }
 
@@ -124,7 +295,7 @@ class PipedApi {
         var resolved: String? = null
 
         try {
-            resolved = withFallback { baseUrl ->
+            resolved = pipedRacer.execute { baseUrl ->
                 val response: PipedStreamsResponse =
                     client.get("$baseUrl/streams/$videoId").body()
                 response.audioStreams
@@ -136,23 +307,27 @@ class PipedApi {
                     ?.url
                     ?: error("No audio stream found")
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (error: Exception) {
             lastError = error
         }
 
         if (resolved == null) {
-            for (instance in invidiousInstances) {
-                try {
+            try {
+                resolved = invidiousRacer.execute { baseUrl ->
                     val response: InvidiousVideoResponse =
-                        client.get("$instance/api/v1/videos/$videoId").body()
-                    resolved = response.adaptiveFormats
+                        client.get("$baseUrl/api/v1/videos/$videoId").body()
+                    response.adaptiveFormats
                         .filter { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
                         .maxByOrNull { it.bitrate }
                         ?.url
-                    if (resolved != null) break
-                } catch (error: Exception) {
-                    lastError = error
+                        ?: error("No audio stream found")
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (error: Exception) {
+                lastError = error
             }
         }
 
@@ -166,22 +341,9 @@ class PipedApi {
         streamUrlCache.invalidate(videoId.removePrefix("yt_"))
     }
 
-    private suspend fun <T> withFallback(block: suspend (String) -> T): T {
-        var lastError: Exception? = null
-        for (instance in instances) {
-            try {
-                return block(instance)
-            } catch (error: Exception) {
-                lastError = error
-            }
-        }
-        throw lastError ?: IllegalStateException("All Piped instances failed")
-    }
-
     private fun PipedStreamItem.toTrackOrNull(): Track? {
-        val videoId = Regex("(?:v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
-            .find(url)?.groupValues?.getOrNull(1)
-            ?: url.substringAfterLast("/").takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+        val videoId = VIDEO_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+            ?: url.substringAfterLast("/").takeIf { RAW_VIDEO_ID_REGEX.matches(it) }
             ?: return null
 
         return Track(
@@ -194,5 +356,30 @@ class PipedApi {
             streamUrl = "",
             provider = "youtube"
         )
+    }
+
+    private fun InvidiousSearchItem.toTrackOrNull(): Track? {
+        if (!RAW_VIDEO_ID_REGEX.matches(videoId)) return null
+        val thumb = videoThumbnails
+            .filter { it.url.isNotBlank() }
+            .minByOrNull { kotlin.math.abs(it.width - 320) }
+            ?.url
+            ?: "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
+        return Track(
+            id = "yt_$videoId",
+            title = title,
+            artist = author,
+            durationSeconds = lengthSeconds,
+            genre = "YouTube Music",
+            artworkUrl = thumb,
+            streamUrl = "",
+            provider = "youtube"
+        )
+    }
+
+    private companion object {
+        const val MAX_SEARCH_CACHE_ENTRIES = 64
+        val VIDEO_ID_REGEX = Regex("(?:v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
+        val RAW_VIDEO_ID_REGEX = Regex("[A-Za-z0-9_-]{11}")
     }
 }

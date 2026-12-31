@@ -1,5 +1,6 @@
 package com.mymusic.shared.data
 
+import androidx.compose.runtime.Immutable
 import com.mymusic.shared.platform.PlatformServices
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -12,6 +13,7 @@ enum class AppThemeStyle(val id: String, val label: String, val description: Str
     AMAZON_MUSIC("amazon", "Amazon Music", "Deep navy #0A111A with electric cyan #00A8E1 highlights")
 }
 
+@Immutable
 @Serializable
 data class AppPreferences(
     val themeStyleId: String = AppThemeStyle.DEFAULT.id,
@@ -29,6 +31,7 @@ data class AppPreferences(
     val lyricsTargetLangCode: String = ""
 )
 
+@Immutable
 @Serializable
 data class AppPlaylist(
     val id: String,
@@ -37,6 +40,7 @@ data class AppPlaylist(
     val tracks: List<Track> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class DownloadedTrackEntry(
     val track: Track,

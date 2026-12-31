@@ -13,7 +13,7 @@ class MusicCatalog(
         return SearchResultsGroup(
             originals = emptyList(),
             alternates = emptyList(),
-            youtubeMusic = youtubeMusic.searchMusic(query)
+            youtubeMusic = youtubeMusic.searchMusic(query, limit)
         )
     }
 }

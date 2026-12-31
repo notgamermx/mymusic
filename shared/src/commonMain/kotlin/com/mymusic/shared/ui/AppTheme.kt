@@ -16,7 +16,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,9 +32,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.mymusic.shared.data.AppThemeStyle
 import com.mymusic.shared.data.Track
 
+@Immutable
 data class SurfacePalette(
     val id: String,
     val name: String,
@@ -53,6 +59,7 @@ val SurfacePalettes = listOf(
     SurfacePalette("daylight", "Daylight Paper", Color(0xFFF4F5F7), Color(0xFFFFFFFF), Color(0xFFEBEEF2), Color(0xFFD8DEE6), Color(0xFF111827), Color(0xFF4B5563), isLight = true)
 )
 
+@Immutable
 data class AccentOption(val id: String, val name: String, val color: Color)
 
 val AccentOptions = listOf(
@@ -64,6 +71,7 @@ val AccentOptions = listOf(
     AccentOption("crimson", "Crimson", Color(0xFFEF4444))
 )
 
+@Immutable
 data class ResolvedTheme(
     val style: AppThemeStyle,
     val palette: SurfacePalette,
@@ -165,6 +173,19 @@ fun PlayingEqualizerBars(
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
+    if (!isPlaying) {
+        Row(
+            modifier = modifier.height(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Box(Modifier.width(3.dp).fillMaxHeight(0.3f).clip(RoundedCornerShape(2.dp)).background(color))
+            Box(Modifier.width(3.dp).fillMaxHeight(0.45f).clip(RoundedCornerShape(2.dp)).background(color))
+            Box(Modifier.width(3.dp).fillMaxHeight(0.3f).clip(RoundedCornerShape(2.dp)).background(color))
+        }
+        return
+    }
+
     val transition = rememberInfiniteTransition()
     val bar1 by transition.animateFloat(
         initialValue = 0.25f,
@@ -182,22 +203,14 @@ fun PlayingEqualizerBars(
         animationSpec = infiniteRepeatable(tween(500, easing = FastOutSlowInEasing), RepeatMode.Reverse)
     )
 
-    val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.3f, 0.45f, 0.3f)
-
     Row(
         modifier = modifier.height(14.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        heights.forEach { frac ->
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .fillMaxHeight(frac)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(color)
-            )
-        }
+        Box(Modifier.width(3.dp).fillMaxHeight(bar1).clip(RoundedCornerShape(2.dp)).background(color))
+        Box(Modifier.width(3.dp).fillMaxHeight(bar2).clip(RoundedCornerShape(2.dp)).background(color))
+        Box(Modifier.width(3.dp).fillMaxHeight(bar3).clip(RoundedCornerShape(2.dp)).background(color))
     }
 }
 
@@ -210,17 +223,23 @@ fun TrackArtwork(
     cornerRadius: Int = 10,
     iconSize: Int = 22
 ) {
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius.dp) }
+    val placeholderBrush = remember(accent, elevated) {
+        Brush.linearGradient(colors = listOf(accent.copy(alpha = 0.20f), elevated))
+    }
+    val platformContext = LocalPlatformContext.current
+    val imageRequest = remember(artworkUrl, platformContext) {
+        if (artworkUrl.isNullOrBlank()) null
+        else ImageRequest.Builder(platformContext)
+            .data(artworkUrl)
+            .crossfade(150)
+            .build()
+    }
+
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(cornerRadius.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        accent.copy(alpha = 0.20f),
-                        elevated
-                    )
-                )
-            ),
+            .clip(shape)
+            .background(placeholderBrush),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -229,9 +248,9 @@ fun TrackArtwork(
             tint = accent.copy(alpha = 0.85f),
             modifier = Modifier.size(iconSize.dp)
         )
-        if (!artworkUrl.isNullOrBlank()) {
+        if (imageRequest != null) {
             AsyncImage(
-                model = artworkUrl,
+                model = imageRequest,
                 contentDescription = "Track Artwork",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -257,26 +276,43 @@ fun StudioTrackRow(
     val accent = theme.accent
     val radius = theme.cornerRadiusDp
     val compact = theme.compactRows
+    val rowShape = remember(radius) { RoundedCornerShape(radius.dp) }
+    val artworkRadius = remember(radius) { (radius - 2).coerceAtLeast(4) }
+    val artworkOverlayShape = remember(artworkRadius) { RoundedCornerShape(artworkRadius.dp) }
+    val subtitle = remember(track.artist, track.genre, track.durationSeconds) {
+        buildString {
+            append(track.artist)
+            if (track.genre.isNotBlank() && track.genre != "YouTube Music") {
+                append(" • ")
+                append(track.genre)
+            }
+            if (track.durationSeconds > 0) {
+                append(" • ")
+                append(formatDurationSeconds(track.durationSeconds))
+            }
+        }
+    }
+    val currentBrush = if (isCurrent) {
+        remember(accent, palette.elevated) {
+            Brush.horizontalGradient(listOf(accent.copy(alpha = 0.16f), palette.elevated))
+        }
+    } else null
+
+    val rowBackgroundModifier = if (currentBrush != null) {
+        Modifier.background(currentBrush)
+    } else {
+        Modifier.background(palette.surface.copy(alpha = 0.72f))
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(radius.dp))
-            .background(
-                if (isCurrent) {
-                    Brush.horizontalGradient(
-                        listOf(accent.copy(alpha = 0.16f), palette.elevated)
-                    )
-                } else {
-                    Brush.horizontalGradient(
-                        listOf(palette.surface.copy(alpha = 0.78f), palette.surface.copy(alpha = 0.65f))
-                    )
-                }
-            )
+            .clip(rowShape)
+            .then(rowBackgroundModifier)
             .border(
                 width = 1.dp,
                 color = if (isCurrent) accent.copy(alpha = 0.75f) else palette.border.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(radius.dp)
+                shape = rowShape
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = if (compact) 6.dp else 9.dp),
@@ -288,14 +324,14 @@ fun StudioTrackRow(
                 accent = accent,
                 elevated = palette.elevated,
                 modifier = Modifier.size(if (compact) 42.dp else 48.dp),
-                cornerRadius = (radius - 2).coerceAtLeast(4),
+                cornerRadius = artworkRadius,
                 iconSize = 18
             )
             if (isCurrent) {
                 Box(
                     modifier = Modifier
                         .size(if (compact) 42.dp else 48.dp)
-                        .clip(RoundedCornerShape((radius - 2).coerceAtLeast(4).dp))
+                        .clip(artworkOverlayShape)
                         .background(Color.Black.copy(alpha = 0.52f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -333,17 +369,7 @@ fun StudioTrackRow(
                 }
             }
             Text(
-                text = buildString {
-                    append(track.artist)
-                    if (track.genre.isNotBlank() && track.genre != "YouTube Music") {
-                        append(" • ")
-                        append(track.genre)
-                    }
-                    if (track.durationSeconds > 0) {
-                        append(" • ")
-                        append(formatDurationSeconds(track.durationSeconds))
-                    }
-                },
+                text = subtitle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontSize = 11.5.sp,

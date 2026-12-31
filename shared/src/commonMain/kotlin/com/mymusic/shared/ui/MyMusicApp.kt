@@ -47,7 +47,14 @@ import com.mymusic.shared.data.*
 import com.mymusic.shared.platform.PlatformServices
 import com.mymusic.shared.player.AudioPlayer
 import com.mymusic.shared.player.PlaybackState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import io.ktor.http.encodeURLPathPart
 
@@ -70,9 +77,23 @@ fun MyMusicApp() {
     val importer = remember { LikedSongsImporter(api) }
     val updater = remember { AppUpdater() }
     val player = remember { AudioPlayer() }
-    val playbackState by player.state.collectAsState()
+    val isPlaying by remember(player) {
+        player.state.map { it.isPlaying }.distinctUntilChanged()
+    }.collectAsState(initial = false)
+    val isPlaybackCompleted by remember(player) {
+        player.state.map { it.isCompleted }.distinctUntilChanged()
+    }.collectAsState(initial = false)
+    val playbackError by remember(player) {
+        player.state.map { it.error }.distinctUntilChanged()
+    }.collectAsState(initial = null)
 
     val scope = rememberCoroutineScope()
+
+    fun persistAsync(block: () -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            runCatching(block)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -93,17 +114,22 @@ fun MyMusicApp() {
     var downloads by remember { mutableStateOf(repository.loadDownloads()) }
 
     fun updatePrefs(transform: (AppPreferences) -> AppPreferences) {
-        prefs = transform(prefs)
-        repository.savePreferences(prefs)
+        val updated = transform(prefs)
+        prefs = updated
+        persistAsync { repository.savePreferences(updated) }
     }
 
-    val theme = resolveAppTheme(
-        themeStyleId = prefs.themeStyleId,
-        surfaceId = prefs.surfaceId,
-        accentId = prefs.accentId,
-        cornerRadiusDp = prefs.cornerRadiusDp,
-        compactRows = prefs.compactRows
-    )
+    val favoriteIds = remember(favorites) { favorites.mapTo(HashSet(favorites.size)) { it.id } }
+
+    val theme = remember(prefs.themeStyleId, prefs.surfaceId, prefs.accentId, prefs.cornerRadiusDp, prefs.compactRows) {
+        resolveAppTheme(
+            themeStyleId = prefs.themeStyleId,
+            surfaceId = prefs.surfaceId,
+            accentId = prefs.accentId,
+            cornerRadiusDp = prefs.cornerRadiusDp,
+            compactRows = prefs.compactRows
+        )
+    }
     val palette = theme.palette
     val accent = theme.accent
     val accentContrast = theme.accentContrast
@@ -153,12 +179,15 @@ fun MyMusicApp() {
     var activePlaylistId by remember { mutableStateOf<String?>(null) }
     val activePlaylistDetail = playlists.firstOrNull { it.id == activePlaylistId }
 
-    // Session & Sleep Timer
-    var sessionSeconds by remember { mutableStateOf(0) }
+    // Session & Sleep Timer (isolated in StateFlow so 1s ticks never recompose the whole app)
+    val sessionSecondsFlow = remember { MutableStateFlow(0) }
     var collaborativeSession by remember { mutableStateOf(false) }
     var sessionHistory by remember { mutableStateOf<List<SessionLogEntry>>(emptyList()) }
     var sleepTimerMinutes by remember { mutableStateOf(0) }
-    var sleepRemainingSec by remember { mutableStateOf(0) }
+    val sleepRemainingSecFlow = remember { MutableStateFlow(0) }
+    val sleepTimerActive by remember(sleepRemainingSecFlow) {
+        sleepRemainingSecFlow.map { it > 0 }.distinctUntilChanged()
+    }.collectAsState(initial = false)
 
     // App Update State
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -167,12 +196,14 @@ fun MyMusicApp() {
     var downloadedUpdatePath by remember { mutableStateOf<String?>(null) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
 
-    var isLoading by remember { mutableStateOf(false) }
+    var isLoadingTrending by remember { mutableStateOf(false) }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(playbackState.error, currentTrack?.id) {
+    LaunchedEffect(playbackError, currentTrack?.id) {
         val failedTrack = currentTrack
-        if (playbackState.error != null &&
+        if (playbackError != null &&
             failedTrack?.provider == "youtube" &&
             autoRefreshedTrackId != failedTrack.id
         ) {
@@ -190,21 +221,23 @@ fun MyMusicApp() {
                         statusBanner = errorMessage
                     }
                 }
-        } else if (playbackState.error != null) {
-            statusBanner = "Playback error: ${playbackState.error}"
+        } else if (playbackError != null) {
+            statusBanner = "Playback error: $playbackError"
         }
     }
 
-    // Session & sleep timer ticker
+    // Session & sleep timer ticker (updates StateFlows without triggering root recomposition)
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000)
-            sessionSeconds++
-            if (sleepRemainingSec > 0) {
-                sleepRemainingSec--
-                if (sleepRemainingSec == 0) {
+            sessionSecondsFlow.value += 1
+            val remaining = sleepRemainingSecFlow.value
+            if (remaining > 0) {
+                val next = remaining - 1
+                sleepRemainingSecFlow.value = next
+                if (next == 0) {
                     sleepTimerMinutes = 0
-                    if (playbackState.isPlaying) player.pause()
+                    if (player.state.value.isPlaying) player.pause()
                 }
             }
         }
@@ -212,7 +245,7 @@ fun MyMusicApp() {
 
     // Initial catalog load + automatic update check
     LaunchedEffect(Unit) {
-        isLoading = true
+        isLoadingTrending = true
         errorMessage = null
         try {
             trendingTracks = api.getTrendingTracks(30)
@@ -220,7 +253,7 @@ fun MyMusicApp() {
         } catch (e: Exception) {
             errorMessage = "Could not load tracks: ${e.message}"
         } finally {
-            isLoading = false
+            isLoadingTrending = false
         }
 
         if (prefs.autoUpdatesEnabled) {
@@ -265,7 +298,7 @@ fun MyMusicApp() {
 
         val updatedHistory = (listOf(track) + listeningHistory.filterNot { it.id == track.id }).take(50)
         listeningHistory = updatedHistory
-        repository.saveListeningHistory(updatedHistory)
+        persistAsync { repository.saveListeningHistory(updatedHistory) }
 
         val localEntry = downloads[track.id]
         player.stop()
@@ -307,8 +340,8 @@ fun MyMusicApp() {
     }
 
     // Auto-advance or repeat when a track finishes naturally
-    LaunchedEffect(playbackState.isCompleted, currentTrack?.id) {
-        if (playbackState.isCompleted && currentTrack != null) {
+    LaunchedEffect(isPlaybackCompleted, currentTrack?.id) {
+        if (isPlaybackCompleted && currentTrack != null) {
             when (repeatMode) {
                 "one" -> playTrack(currentTrack!!, queue)
                 "all" -> playNext()
@@ -324,9 +357,10 @@ fun MyMusicApp() {
     }
 
     fun togglePlayPauseFor(track: Track) {
-        if (playbackState.isPlaying) {
+        val state = player.state.value
+        if (state.isPlaying) {
             player.pause()
-        } else if (playbackState.error == null && !playbackState.isCompleted && playbackState.currentPositionMs > 0L) {
+        } else if (state.error == null && !state.isCompleted && state.currentPositionMs > 0L) {
             player.resume()
         } else {
             playTrack(track, queue)
@@ -334,12 +368,44 @@ fun MyMusicApp() {
     }
 
     fun toggleFavorite(track: Track) {
-        favorites = if (favorites.any { it.id == track.id }) {
+        val updated = if (track.id in favoriteIds) {
             favorites.filterNot { it.id == track.id }
         } else {
             listOf(track) + favorites
         }
-        repository.saveLikedSongs(favorites)
+        favorites = updated
+        persistAsync { repository.saveLikedSongs(updated) }
+    }
+
+    fun executeSearch(q: String, recordHistory: Boolean) {
+        val clean = q.trim()
+        searchJob?.cancel()
+        if (clean.isBlank()) {
+            isSearching = false
+            return
+        }
+        if (recordHistory) {
+            val updated = (listOf(clean) + recentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
+            recentSearches = updated
+            persistAsync { repository.saveSearchHistory(updated) }
+        }
+        val job = scope.launch {
+            isSearching = true
+            errorMessage = null
+            try {
+                searchResults = catalog.searchTracks(clean, 35)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                errorMessage = "Search failed: ${e.message ?: "Unable to reach music provider"}"
+                statusBanner = errorMessage
+            } finally {
+                if (searchJob == coroutineContext[Job]) {
+                    isSearching = false
+                }
+            }
+        }
+        searchJob = job
     }
 
     fun toggleDownload(track: Track) {
@@ -347,8 +413,9 @@ fun MyMusicApp() {
         val existing = downloads[track.id]
         if (existing != null) {
             PlatformServices.deleteLocalFile(existing.localPath)
-            downloads = downloads - track.id
-            repository.saveDownloads(downloads)
+            val updated = downloads - track.id
+            downloads = updated
+            persistAsync { repository.saveDownloads(updated) }
             statusBanner = "Removed offline copy of \"${track.title}\""
             return
         }
@@ -382,8 +449,9 @@ fun MyMusicApp() {
             }
             downloadProgressMap = downloadProgressMap - track.id
             result.onSuccess { path ->
-                downloads = downloads + (track.id to DownloadedTrackEntry(track, path))
-                repository.saveDownloads(downloads)
+                val updated = downloads + (track.id to DownloadedTrackEntry(track, path))
+                downloads = updated
+                persistAsync { repository.saveDownloads(updated) }
                 statusBanner = "Downloaded \"${track.title}\" for offline playback"
             }.onFailure { err ->
                 statusBanner = "Download failed for \"${track.title}\": ${err.message}"
@@ -391,22 +459,24 @@ fun MyMusicApp() {
         }
     }
 
-    val colorScheme = if (palette.isLight) {
-        lightColorScheme(
-            background = palette.appBg,
-            surface = palette.surface,
-            surfaceContainer = palette.elevated,
-            primary = accent,
-            onPrimary = accentContrast
-        )
-    } else {
-        darkColorScheme(
-            background = palette.appBg,
-            surface = palette.surface,
-            surfaceContainer = palette.elevated,
-            primary = accent,
-            onPrimary = accentContrast
-        )
+    val colorScheme = remember(palette, accent, accentContrast) {
+        if (palette.isLight) {
+            lightColorScheme(
+                background = palette.appBg,
+                surface = palette.surface,
+                surfaceContainer = palette.elevated,
+                primary = accent,
+                onPrimary = accentContrast
+            )
+        } else {
+            darkColorScheme(
+                background = palette.appBg,
+                surface = palette.surface,
+                surfaceContainer = palette.elevated,
+                primary = accent,
+                onPrimary = accentContrast
+            )
+        }
     }
 
     MaterialTheme(colorScheme = colorScheme) {
@@ -434,8 +504,8 @@ fun MyMusicApp() {
                             playlist = pl,
                             theme = theme,
                             currentTrack = currentTrack,
-                            isPlaying = playbackState.isPlaying,
-                            favorites = favorites,
+                            isPlaying = isPlaying,
+                            favoriteIds = favoriteIds,
                             downloads = downloads,
                             downloadProgressMap = downloadProgressMap,
                             onBack = { activePlaylistId = null },
@@ -458,17 +528,18 @@ fun MyMusicApp() {
                                 listeningHistory = listeningHistory,
                                 playlists = playlists,
                                 favorites = favorites,
+                                favoriteIds = favoriteIds,
                                 downloads = downloads,
                                 downloadProgressMap = downloadProgressMap,
                                 selectedMood = selectedMood,
                                 onSelectMood = { selectedMood = it },
-                                sessionSeconds = sessionSeconds,
+                                sessionSecondsFlow = sessionSecondsFlow,
                                 collaborativeSession = collaborativeSession,
-                                sleepTimerActive = sleepRemainingSec > 0,
+                                sleepTimerActive = sleepTimerActive,
                                 theme = theme,
                                 currentTrack = currentTrack,
-                                isPlaying = playbackState.isPlaying,
-                                isLoading = isLoading,
+                                isPlaying = isPlaying,
+                                isLoading = isLoadingTrending,
                                 errorMessage = errorMessage,
                                 showTopBarBrand = !isWideScreen,
                                 onOpenSession = { showSessionSheet = true },
@@ -484,40 +555,24 @@ fun MyMusicApp() {
                                 recentSearches = recentSearches,
                                 onClearRecent = {
                                     recentSearches = emptyList()
-                                    repository.saveSearchHistory(emptyList())
+                                    persistAsync { repository.saveSearchHistory(emptyList()) }
                                 },
                                 onQueryChange = { searchQuery = it },
                                 onResetToPreSearch = {
+                                    searchJob?.cancel()
+                                    isSearching = false
                                     searchResults = null
                                 },
-                                onSearch = { q ->
-                                    val clean = q.trim()
-                                    if (clean.isNotBlank()) {
-                                        val updated = (listOf(clean) + recentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
-                                        recentSearches = updated
-                                        repository.saveSearchHistory(updated)
-                                        scope.launch {
-                                            isLoading = true
-                                            errorMessage = null
-                                            try {
-                                                searchResults = catalog.searchTracks(clean, 35)
-                                            } catch (e: Exception) {
-                                                errorMessage = "Search failed: ${e.message ?: "Unable to reach music provider"}"
-                                                statusBanner = errorMessage
-                                            } finally {
-                                                isLoading = false
-                                            }
-                                        }
-                                    }
-                                },
+                                onSearch = { q -> executeSearch(q, recordHistory = true) },
+                                onLiveSearch = { q -> executeSearch(q, recordHistory = false) },
                                 results = searchResults,
                                 theme = theme,
                                 currentTrack = currentTrack,
-                                isPlaying = playbackState.isPlaying,
-                                favorites = favorites,
+                                isPlaying = isPlaying,
+                                favoriteIds = favoriteIds,
                                 downloads = downloads,
                                 downloadProgressMap = downloadProgressMap,
-                                isLoading = isLoading,
+                                isLoading = isSearching,
                                 onPlayTrack = { t, list -> playTrack(t, list) },
                                 onToggleFavorite = ::toggleFavorite,
                                 onToggleDownload = ::toggleDownload
@@ -526,6 +581,7 @@ fun MyMusicApp() {
                                 trendingTracks = trendingTracks,
                                 playlists = playlists,
                                 favorites = favorites,
+                                favoriteIds = favoriteIds,
                                 downloads = downloads,
                                 downloadProgressMap = downloadProgressMap,
                                 filter = libraryFilter,
@@ -534,7 +590,7 @@ fun MyMusicApp() {
                                 onSelectSort = { librarySort = it },
                                 theme = theme,
                                 currentTrack = currentTrack,
-                                isPlaying = playbackState.isPlaying,
+                                isPlaying = isPlaying,
                                 onOpenCreatePlaylist = { showCreatePlaylistModal = true },
                                 onOpenPlaylist = { activePlaylistId = it.id },
                                 onPlayAllLiked = { shuffle ->
@@ -607,7 +663,7 @@ fun MyMusicApp() {
                                 onClearDownloads = {
                                     downloads.values.forEach { PlatformServices.deleteLocalFile(it.localPath) }
                                     downloads = emptyMap()
-                                    repository.saveDownloads(emptyMap())
+                                    persistAsync { repository.saveDownloads(emptyMap()) }
                                     statusBanner = "Cleared all offline downloads"
                                 },
                                 onSelectQuality = { q -> updatePrefs { it.copy(audioQuality = q) } },
@@ -633,9 +689,9 @@ fun MyMusicApp() {
                             activePlaylistId = activePlaylistDetail?.id,
                             favoritesCount = favorites.size,
                             downloadsCount = downloads.size,
-                            sessionSeconds = sessionSeconds,
+                            sessionSecondsFlow = sessionSecondsFlow,
                             collaborativeSession = collaborativeSession,
-                            sleepTimerActive = sleepRemainingSec > 0,
+                            sleepTimerActive = sleepTimerActive,
                             onSelectTab = { tab ->
                                 selectedTab = tab
                                 activePlaylistId = null
@@ -662,8 +718,8 @@ fun MyMusicApp() {
                         DesktopPlayerBar(
                             track = track,
                             theme = theme,
-                            playbackState = playbackState,
-                            isFavorite = favorites.any { it.id == track.id },
+                            playbackStateFlow = player.state,
+                            isFavorite = track.id in favoriteIds,
                             isDownloaded = downloads.containsKey(track.id),
                             downloadProgress = downloadProgressMap[track.id],
                             isShuffle = isShuffle,
@@ -712,8 +768,8 @@ fun MyMusicApp() {
                                 StudioMiniPlayer(
                                     track = track,
                                     theme = theme,
-                                    playbackState = playbackState,
-                                    isFavorite = favorites.any { it.id == track.id },
+                                    playbackStateFlow = player.state,
+                                    isFavorite = track.id in favoriteIds,
                                     isDownloaded = downloads.containsKey(track.id),
                                     downloadProgress = downloadProgressMap[track.id],
                                     onClick = { showNowPlaying = true },
@@ -775,8 +831,8 @@ fun MyMusicApp() {
                         track = track,
                         queue = queue,
                         theme = theme,
-                        playbackState = playbackState,
-                        isFavorite = favorites.any { it.id == track.id },
+                        playbackStateFlow = player.state,
+                        isFavorite = track.id in favoriteIds,
                         isDownloaded = downloads.containsKey(track.id),
                         downloadProgress = downloadProgressMap[track.id],
                         isShuffle = isShuffle,
@@ -857,18 +913,20 @@ fun MyMusicApp() {
                     importer = importer,
                     existingLiked = favorites,
                     onImported = { newlyMatched ->
-                        favorites = newlyMatched + favorites
-                        repository.saveLikedSongs(favorites)
+                        val updated = newlyMatched + favorites
+                        favorites = updated
+                        persistAsync { repository.saveLikedSongs(updated) }
                     },
                     onDismiss = { showImporterModal = false }
                 )
             }
 
             if (showSessionSheet) {
+                val sheetSessionSeconds by sessionSecondsFlow.collectAsState()
                 ModalBottomOverlay(palette = palette, radius = radius, title = "Listening Session", onDismiss = { showSessionSheet = false }) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            StatBox("DURATION", formatClock(sessionSeconds), palette, accent, radius, Modifier.weight(1f))
+                            StatBox("DURATION", formatClock(sheetSessionSeconds), palette, accent, radius, Modifier.weight(1f))
                             StatBox("PLAYED", "${sessionHistory.size}", palette, accent, radius, Modifier.weight(1f))
                             StatBox("STREAM", "48kHz/24b", palette, accent, radius, Modifier.weight(1f))
                         }
@@ -927,7 +985,7 @@ fun MyMusicApp() {
                                     .border(1.dp, if (active) accent else palette.border, RoundedCornerShape(radius.dp))
                                     .clickable {
                                         sleepTimerMinutes = mins
-                                        sleepRemainingSec = mins * 60
+                                        sleepRemainingSecFlow.value = mins * 60
                                         showSleepTimerSheet = false
                                     }
                                     .padding(12.dp),
@@ -953,8 +1011,9 @@ fun MyMusicApp() {
                                 val title = newName.trim().ifBlank { "Playlist #${playlists.size + 1}" }
                                 val nextId = (playlists.mapNotNull { it.id.removePrefix("p").toIntOrNull() }.maxOrNull() ?: 0) + 1
                                 val created = AppPlaylist("p$nextId", title, newDesc.trim().ifBlank { "Custom playlist" }, trendingTracks.take(4))
-                                playlists = listOf(created) + playlists
-                                repository.savePlaylists(playlists)
+                                val updatedPlaylists = listOf(created) + playlists
+                                playlists = updatedPlaylists
+                                persistAsync { repository.savePlaylists(updatedPlaylists) }
                                 showCreatePlaylistModal = false
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = accent),
@@ -980,10 +1039,11 @@ fun MyMusicApp() {
                                     .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
                                     .clickable {
                                         if (!alreadyIn) {
-                                            playlists = playlists.map {
+                                            val updatedPlaylists = playlists.map {
                                                 if (it.id == pl.id) it.copy(tracks = it.tracks + targetTrack) else it
                                             }
-                                            repository.savePlaylists(playlists)
+                                            playlists = updatedPlaylists
+                                            persistAsync { repository.savePlaylists(updatedPlaylists) }
                                         }
                                         addToPlaylistTrack = null
                                     }
@@ -1002,16 +1062,32 @@ fun MyMusicApp() {
 }
 
 @Composable
+private fun SessionClockText(
+    sessionSecondsFlow: StateFlow<Int>,
+    collaborativeSession: Boolean,
+    textColor: Color
+) {
+    val sessionSeconds by sessionSecondsFlow.collectAsState()
+    Text(
+        if (collaborativeSession) "Live · 3" else formatClock(sessionSeconds),
+        fontSize = 11.sp,
+        fontFamily = FontFamily.Monospace,
+        color = textColor
+    )
+}
+
+@Composable
 private fun PersonalizedHomeScreen(
     trendingTracks: List<Track>,
     listeningHistory: List<Track>,
     playlists: List<AppPlaylist>,
     favorites: List<Track>,
+    favoriteIds: Set<String>,
     downloads: Map<String, DownloadedTrackEntry>,
     downloadProgressMap: Map<String, Float>,
     selectedMood: String,
     onSelectMood: (String) -> Unit,
-    sessionSeconds: Int,
+    sessionSecondsFlow: StateFlow<Int>,
     collaborativeSession: Boolean,
     sleepTimerActive: Boolean,
     theme: ResolvedTheme,
@@ -1032,7 +1108,7 @@ private fun PersonalizedHomeScreen(
     val accent = theme.accent
     val accentContrast = theme.accentContrast
     val radius = theme.cornerRadiusDp
-    val moods = listOf("All", "Electronic", "Hip-Hop", "Pop", "Lo-Fi", "Rock", "Ambient")
+    val moods = remember { listOf("All", "Electronic", "Hip-Hop", "Pop", "Lo-Fi", "Rock", "Ambient") }
 
     val filtered = remember(trendingTracks, selectedMood) {
         if (selectedMood == "All") trendingTracks
@@ -1110,11 +1186,10 @@ private fun PersonalizedHomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF10B981)))
-                            Text(
-                                if (collaborativeSession) "Live · 3" else formatClock(sessionSeconds),
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = palette.textPrimary
+                            SessionClockText(
+                                sessionSecondsFlow = sessionSecondsFlow,
+                                collaborativeSession = collaborativeSession,
+                                textColor = palette.textPrimary
                             )
                         }
                         SmallIconBox(Icons.Default.Palette, accent, palette, radius, onOpenTheme)
@@ -1343,13 +1418,13 @@ private fun PersonalizedHomeScreen(
                 }
             }
         } else {
-            items(filtered, key = { it.id }) { track ->
+            items(filtered, key = { it.id }, contentType = { "track_row" }) { track ->
                 StudioTrackRow(
                     track = track,
                     theme = theme,
                     isCurrent = currentTrack?.id == track.id,
                     isPlaying = currentTrack?.id == track.id && isPlaying,
-                    isFavorite = favorites.any { it.id == track.id },
+                    isFavorite = track.id in favoriteIds,
                     isDownloaded = downloads.containsKey(track.id),
                     downloadProgress = downloadProgressMap[track.id],
                     onClick = { onPlayTrack(track, filtered) },
@@ -1401,11 +1476,12 @@ private fun ImprovedSearchScreen(
     onQueryChange: (String) -> Unit,
     onResetToPreSearch: () -> Unit,
     onSearch: (String) -> Unit,
+    onLiveSearch: (String) -> Unit,
     results: SearchResultsGroup?,
     theme: ResolvedTheme,
     currentTrack: Track?,
     isPlaying: Boolean,
-    favorites: List<Track>,
+    favoriteIds: Set<String>,
     downloads: Map<String, DownloadedTrackEntry>,
     downloadProgressMap: Map<String, Float>,
     isLoading: Boolean,
@@ -1420,6 +1496,16 @@ private fun ImprovedSearchScreen(
     val uriHandler = LocalUriHandler.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    var lastUserEditedQuery by remember { mutableStateOf("") }
+
+    // Debounced live search when the user types >= 2 characters
+    LaunchedEffect(lastUserEditedQuery) {
+        val clean = lastUserEditedQuery.trim()
+        if (clean.length >= 2) {
+            delay(350)
+            onLiveSearch(clean)
+        }
+    }
 
     // When user clicks the search bar again after searching, restore pre-search screen
     LaunchedEffect(isFocused) {
@@ -1428,28 +1514,37 @@ private fun ImprovedSearchScreen(
         }
     }
 
-    val categories = listOf(
-        Triple("Lo-Fi & Beats", listOf(Color(0xFF92400E), Color(0xFF451A03)), Icons.Default.Headphones),
-        Triple("Instrumental", listOf(Color(0xFF334155), Color(0xFF0F172A)), Icons.Default.Piano),
-        Triple("Acoustic", listOf(Color(0xFF065F46), Color(0xFF022C22)), Icons.Default.MusicNote),
-        Triple("Deep Focus", listOf(Color(0xFF1D4ED8), Color(0xFF1E3A8A)), Icons.Default.AutoAwesome),
-        Triple("Electronic", listOf(Color(0xFFC2410C), Color(0xFF7C2D12)), Icons.Default.Bolt),
-        Triple("Ambient", listOf(Color(0xFF6D28D9), Color(0xFF2E1065)), Icons.Default.Waves)
-    )
+    val categories = remember {
+        listOf(
+            Triple("Lo-Fi & Beats", listOf(Color(0xFF92400E), Color(0xFF451A03)), Icons.Default.Headphones),
+            Triple("Instrumental", listOf(Color(0xFF334155), Color(0xFF0F172A)), Icons.Default.Piano),
+            Triple("Acoustic", listOf(Color(0xFF065F46), Color(0xFF022C22)), Icons.Default.MusicNote),
+            Triple("Deep Focus", listOf(Color(0xFF1D4ED8), Color(0xFF1E3A8A)), Icons.Default.AutoAwesome),
+            Triple("Electronic", listOf(Color(0xFFC2410C), Color(0xFF7C2D12)), Icons.Default.Bolt),
+            Triple("Ambient", listOf(Color(0xFF6D28D9), Color(0xFF2E1065)), Icons.Default.Waves)
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text("Search", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = query,
-            onValueChange = onQueryChange,
+            onValueChange = { updated ->
+                onQueryChange(updated)
+                lastUserEditedQuery = updated
+                if (updated.isBlank()) {
+                    onResetToPreSearch()
+                }
+            },
             interactionSource = interactionSource,
-            placeholder = { Text("Search songs, artists, or moods (press Enter)...", color = palette.textSecondary, fontSize = 13.sp) },
+            placeholder = { Text("Search songs, artists, or moods...", color = palette.textSecondary, fontSize = 13.sp) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(
                 onSearch = {
                     focusManager.clearFocus()
+                    lastUserEditedQuery = ""
                     onSearch(query)
                 }
             ),
@@ -1458,6 +1553,7 @@ private fun ImprovedSearchScreen(
                 Row {
                     if (query.isNotBlank()) {
                         IconButton(onClick = {
+                            lastUserEditedQuery = ""
                             onQueryChange("")
                             onResetToPreSearch()
                         }) {
@@ -1466,6 +1562,7 @@ private fun ImprovedSearchScreen(
                     }
                     IconButton(onClick = {
                         focusManager.clearFocus()
+                        lastUserEditedQuery = ""
                         onSearch(query)
                     }) {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = accent)
@@ -1488,7 +1585,7 @@ private fun ImprovedSearchScreen(
             }
         }
 
-        if (isLoading) {
+        if (isLoading && results == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = accent)
             }
@@ -1559,19 +1656,27 @@ private fun ImprovedSearchScreen(
             }
         } else {
             Spacer(Modifier.height(12.dp))
-            val combined = results.originals + results.alternates + results.youtubeMusic
+            if (isLoading) {
+                LinearProgressIndicator(
+                    color = accent,
+                    trackColor = palette.border,
+                    modifier = Modifier.fillMaxWidth().height(2.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            val combined = remember(results) { results.originals + results.alternates + results.youtubeMusic }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (results.originals.isNotEmpty()) {
-                    item {
+                    item(key = "hdr_orig") {
                         Text("Original & Official Results", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = accent)
                     }
-                    items(results.originals, key = { "orig_${it.id}" }) { track ->
+                    items(results.originals, key = { "orig_${it.id}" }, contentType = { "track_row" }) { track ->
                         StudioTrackRow(
                             track = track,
                             theme = theme,
                             isCurrent = currentTrack?.id == track.id,
                             isPlaying = currentTrack?.id == track.id && isPlaying,
-                            isFavorite = favorites.any { it.id == track.id },
+                            isFavorite = track.id in favoriteIds,
                             isDownloaded = downloads.containsKey(track.id),
                             downloadProgress = downloadProgressMap[track.id],
                             onClick = { onPlayTrack(track, combined) },
@@ -1581,17 +1686,17 @@ private fun ImprovedSearchScreen(
                     }
                 }
                 if (results.alternates.isNotEmpty()) {
-                    item {
+                    item(key = "hdr_alt") {
                         Spacer(Modifier.height(6.dp))
                         Text("Remixes, Covers & Live Versions", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     }
-                    items(results.alternates, key = { "alt_${it.id}" }) { track ->
+                    items(results.alternates, key = { "alt_${it.id}" }, contentType = { "track_row" }) { track ->
                         StudioTrackRow(
                             track = track,
                             theme = theme,
                             isCurrent = currentTrack?.id == track.id,
                             isPlaying = currentTrack?.id == track.id && isPlaying,
-                            isFavorite = favorites.any { it.id == track.id },
+                            isFavorite = track.id in favoriteIds,
                             isDownloaded = downloads.containsKey(track.id),
                             downloadProgress = downloadProgressMap[track.id],
                             onClick = { onPlayTrack(track, combined) },
@@ -1601,17 +1706,17 @@ private fun ImprovedSearchScreen(
                     }
                 }
                 if (results.youtubeMusic.isNotEmpty()) {
-                    item {
+                    item(key = "hdr_ytm") {
                         Spacer(Modifier.height(6.dp))
                         Text("YouTube Music", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     }
-                    items(results.youtubeMusic, key = { "ytm_${it.id}" }) { track ->
+                    items(results.youtubeMusic, key = { "ytm_${it.id}" }, contentType = { "track_row" }) { track ->
                         StudioTrackRow(
                             track = track,
                             theme = theme,
                             isCurrent = currentTrack?.id == track.id,
                             isPlaying = currentTrack?.id == track.id && isPlaying,
-                            isFavorite = favorites.any { it.id == track.id },
+                            isFavorite = track.id in favoriteIds,
                             isDownloaded = downloads.containsKey(track.id),
                             downloadProgress = downloadProgressMap[track.id],
                             onClick = { onPlayTrack(track, combined) },
@@ -1620,7 +1725,7 @@ private fun ImprovedSearchScreen(
                         )
                     }
                 }
-                if (combined.isEmpty()) {
+                if (combined.isEmpty() && !isLoading) {
                     item {
                         Text("No matching tracks found.", fontSize = 13.sp, color = palette.textSecondary, modifier = Modifier.padding(top = 24.dp))
                     }
@@ -1635,6 +1740,7 @@ private fun CentralLibraryScreen(
     trendingTracks: List<Track>,
     playlists: List<AppPlaylist>,
     favorites: List<Track>,
+    favoriteIds: Set<String>,
     downloads: Map<String, DownloadedTrackEntry>,
     downloadProgressMap: Map<String, Float>,
     filter: String,
@@ -1657,16 +1763,18 @@ private fun CentralLibraryScreen(
     val accentContrast = theme.accentContrast
     val radius = theme.cornerRadiusDp
 
-    val filters = listOf(
-        "all" to "All",
-        "liked" to "Liked Songs",
-        "playlists" to "Playlists",
-        "artists" to "Artists",
-        "albums" to "Albums",
-        "songs" to "Songs",
-        "downloaded" to "Downloaded"
-    )
-    val sorts = listOf("recent" to "Recent", "title" to "Title", "artist" to "Artist", "duration" to "Duration")
+    val filters = remember {
+        listOf(
+            "all" to "All",
+            "liked" to "Liked Songs",
+            "playlists" to "Playlists",
+            "artists" to "Artists",
+            "albums" to "Albums",
+            "songs" to "Songs",
+            "downloaded" to "Downloaded"
+        )
+    }
+    val sorts = remember { listOf("recent" to "Recent", "title" to "Title", "artist" to "Artist", "duration" to "Duration") }
 
     fun sortTracks(list: List<Track>): List<Track> = when (sortBy) {
         "title" -> list.sortedBy { it.title.lowercase() }
@@ -1678,6 +1786,11 @@ private fun CentralLibraryScreen(
     val allSavedSongs = remember(favorites, downloads, trendingTracks) {
         (favorites + downloads.values.map { it.track } + trendingTracks).distinctBy { it.id }
     }
+    val sortedFavorites = remember(favorites, sortBy) { sortTracks(favorites) }
+    val sortedDownloads = remember(downloads, sortBy) { sortTracks(downloads.values.map { it.track }) }
+    val sortedAllSongs = remember(allSavedSongs, sortBy) { sortTracks(allSavedSongs) }
+    val groupedArtists = remember(allSavedSongs) { allSavedSongs.groupBy { it.artist }.entries.toList() }
+    val groupedAlbums = remember(allSavedSongs) { allSavedSongs.groupBy { it.genre.ifBlank { "Single" } }.entries.toList() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1789,8 +1902,7 @@ private fun CentralLibraryScreen(
 
         when (filter) {
             "liked" -> {
-                val sorted = sortTracks(favorites)
-                items(sorted, key = { "liked_${it.id}" }) { track ->
+                items(sortedFavorites, key = { "liked_${it.id}" }, contentType = { "track_row" }) { track ->
                     StudioTrackRow(
                         track = track,
                         theme = theme,
@@ -1799,29 +1911,28 @@ private fun CentralLibraryScreen(
                         isFavorite = true,
                         isDownloaded = downloads.containsKey(track.id),
                         downloadProgress = downloadProgressMap[track.id],
-                        onClick = { onPlayTrack(track, sorted) },
+                        onClick = { onPlayTrack(track, sortedFavorites) },
                         onToggleFavorite = { onToggleFavorite(track) },
                         onToggleDownload = { onToggleDownload(track) }
                     )
                 }
             }
             "downloaded" -> {
-                val dlTracks = sortTracks(downloads.values.map { it.track })
-                if (dlTracks.isEmpty()) {
+                if (sortedDownloads.isEmpty()) {
                     item {
                         Text("No downloaded tracks yet. Tap the download icon on any song.", fontSize = 12.sp, color = palette.textSecondary)
                     }
                 } else {
-                    items(dlTracks, key = { "dl_${it.id}" }) { track ->
+                    items(sortedDownloads, key = { "dl_${it.id}" }, contentType = { "track_row" }) { track ->
                         StudioTrackRow(
                             track = track,
                             theme = theme,
                             isCurrent = currentTrack?.id == track.id,
                             isPlaying = currentTrack?.id == track.id && isPlaying,
-                            isFavorite = favorites.any { it.id == track.id },
+                            isFavorite = track.id in favoriteIds,
                             isDownloaded = true,
                             downloadProgress = null,
-                            onClick = { onPlayTrack(track, dlTracks) },
+                            onClick = { onPlayTrack(track, sortedDownloads) },
                             onToggleFavorite = { onToggleFavorite(track) },
                             onToggleDownload = { onToggleDownload(track) }
                         )
@@ -1829,8 +1940,7 @@ private fun CentralLibraryScreen(
                 }
             }
             "artists" -> {
-                val artists = allSavedSongs.groupBy { it.artist }.entries.toList()
-                items(artists, key = { "art_${it.key}" }) { (artistName, artistTracks) ->
+                items(groupedArtists, key = { "art_${it.key}" }, contentType = { "artist_row" }) { (artistName, artistTracks) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1852,8 +1962,7 @@ private fun CentralLibraryScreen(
                 }
             }
             "albums" -> {
-                val albums = allSavedSongs.groupBy { it.genre.ifBlank { "Single" } }.entries.toList()
-                items(albums, key = { "alb_${it.key}" }) { (albumName, albumTracks) ->
+                items(groupedAlbums, key = { "alb_${it.key}" }, contentType = { "album_row" }) { (albumName, albumTracks) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1875,17 +1984,16 @@ private fun CentralLibraryScreen(
                 }
             }
             "songs" -> {
-                val sorted = sortTracks(allSavedSongs)
-                items(sorted, key = { "song_${it.id}" }) { track ->
+                items(sortedAllSongs, key = { "song_${it.id}" }, contentType = { "track_row" }) { track ->
                     StudioTrackRow(
                         track = track,
                         theme = theme,
                         isCurrent = currentTrack?.id == track.id,
                         isPlaying = currentTrack?.id == track.id && isPlaying,
-                        isFavorite = favorites.any { it.id == track.id },
+                        isFavorite = track.id in favoriteIds,
                         isDownloaded = downloads.containsKey(track.id),
                         downloadProgress = downloadProgressMap[track.id],
-                        onClick = { onPlayTrack(track, sorted) },
+                        onClick = { onPlayTrack(track, sortedAllSongs) },
                         onToggleFavorite = { onToggleFavorite(track) },
                         onToggleDownload = { onToggleDownload(track) }
                     )
@@ -1922,7 +2030,7 @@ private fun PlaylistDetailScreen(
     theme: ResolvedTheme,
     currentTrack: Track?,
     isPlaying: Boolean,
-    favorites: List<Track>,
+    favoriteIds: Set<String>,
     downloads: Map<String, DownloadedTrackEntry>,
     downloadProgressMap: Map<String, Float>,
     onBack: () -> Unit,
@@ -1975,13 +2083,13 @@ private fun PlaylistDetailScreen(
                 }
             }
         }
-        items(playlist.tracks, key = { it.id }) { track ->
+        items(playlist.tracks, key = { it.id }, contentType = { "track_row" }) { track ->
             StudioTrackRow(
                 track = track,
                 theme = theme,
                 isCurrent = currentTrack?.id == track.id,
                 isPlaying = currentTrack?.id == track.id && isPlaying,
-                isFavorite = favorites.any { it.id == track.id },
+                isFavorite = track.id in favoriteIds,
                 isDownloaded = downloads.containsKey(track.id),
                 downloadProgress = downloadProgressMap[track.id],
                 onClick = { onPlayTrack(track) },
@@ -2030,7 +2138,7 @@ private fun DesktopSidebar(
     activePlaylistId: String?,
     favoritesCount: Int,
     downloadsCount: Int,
-    sessionSeconds: Int,
+    sessionSecondsFlow: StateFlow<Int>,
     collaborativeSession: Boolean,
     sleepTimerActive: Boolean,
     onSelectTab: (MainNavTab) -> Unit,
@@ -2207,11 +2315,10 @@ private fun DesktopSidebar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF10B981)))
-                Text(
-                    if (collaborativeSession) "Live · 3" else formatClock(sessionSeconds),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = palette.textPrimary
+                SessionClockText(
+                    sessionSecondsFlow = sessionSecondsFlow,
+                    collaborativeSession = collaborativeSession,
+                    textColor = palette.textPrimary
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2226,7 +2333,7 @@ private fun DesktopSidebar(
 private fun DesktopPlayerBar(
     track: Track,
     theme: ResolvedTheme,
-    playbackState: PlaybackState,
+    playbackStateFlow: StateFlow<PlaybackState>,
     isFavorite: Boolean,
     isDownloaded: Boolean,
     downloadProgress: Float?,
@@ -2245,6 +2352,7 @@ private fun DesktopPlayerBar(
     onToggleFavorite: () -> Unit,
     onToggleDownload: () -> Unit
 ) {
+    val playbackState by playbackStateFlow.collectAsState()
     val palette = theme.palette
     val accent = theme.accent
     val radius = theme.cornerRadiusDp
@@ -2466,7 +2574,7 @@ private fun DesktopPlayerBar(
 private fun StudioMiniPlayer(
     track: Track,
     theme: ResolvedTheme,
-    playbackState: PlaybackState,
+    playbackStateFlow: StateFlow<PlaybackState>,
     isFavorite: Boolean,
     isDownloaded: Boolean,
     downloadProgress: Float?,
@@ -2476,6 +2584,7 @@ private fun StudioMiniPlayer(
     onPlayPause: () -> Unit,
     onNext: () -> Unit
 ) {
+    val playbackState by playbackStateFlow.collectAsState()
     val palette = theme.palette
     val accent = theme.accent
     val radius = theme.cornerRadiusDp
@@ -2562,7 +2671,7 @@ private fun NowPlayingScreen(
     track: Track,
     queue: List<Track>,
     theme: ResolvedTheme,
-    playbackState: PlaybackState,
+    playbackStateFlow: StateFlow<PlaybackState>,
     isFavorite: Boolean,
     isDownloaded: Boolean,
     downloadProgress: Float?,
@@ -2591,6 +2700,7 @@ private fun NowPlayingScreen(
     onSelectQueueTrack: (Track) -> Unit,
     onMoveQueueItem: (Int, Int) -> Unit
 ) {
+    val playbackState by playbackStateFlow.collectAsState()
     val palette = theme.palette
     val accent = theme.accent
     val radius = theme.cornerRadiusDp

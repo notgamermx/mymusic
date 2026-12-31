@@ -1,7 +1,9 @@
 package com.mymusic.shared.player
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.StateFlow
 
+@Immutable
 data class PlaybackState(
     val isPlaying: Boolean = false,
     val isLoading: Boolean = false,

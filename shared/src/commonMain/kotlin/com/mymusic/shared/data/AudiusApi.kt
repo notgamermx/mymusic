@@ -1,5 +1,6 @@
 package com.mymusic.shared.data
 
+import androidx.compose.runtime.Immutable
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -9,6 +10,7 @@ import io.ktor.client.request.parameter
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 
+@Immutable
 data class SearchResultsGroup(
     val originals: List<Track>,
     val alternates: List<Track>,
