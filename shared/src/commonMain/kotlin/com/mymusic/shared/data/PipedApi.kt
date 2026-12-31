@@ -206,7 +206,7 @@ class PipedApi {
     private val cachedSearches = LinkedHashMap<Pair<String, Int>, List<Track>>()
     private var cachedTrending: List<Track>? = null
     private val client = HttpClient {
-        // Fail on non-2xx responses before JSON deserialization so the racer can try another mirror.
+        // Convert non-2xx responses into HTTP exceptions before JSON deserialization so the racer can try another mirror.
         expectSuccess = true
         install(HttpTimeout) {
             connectTimeoutMillis = 3_500L
@@ -272,7 +272,10 @@ class PipedApi {
         }
 
         if (result.isEmpty() && lastError != null) {
-            throw lastError
+            throw IllegalStateException(
+                "Music search is temporarily unavailable. Please try again.",
+                lastError
+            )
         }
 
         if (result.isNotEmpty()) {
