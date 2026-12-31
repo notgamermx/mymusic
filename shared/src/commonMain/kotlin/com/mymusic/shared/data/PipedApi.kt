@@ -205,6 +205,9 @@ class PipedApi {
     private val cachedSearches = LinkedHashMap<Pair<String, Int>, List<Track>>()
     private var cachedTrending: List<Track>? = null
     private val client = HttpClient {
+        // Convert non-2xx responses into HTTP exceptions before body deserialization.
+        // InstanceRacer can then mark blocked mirrors unhealthy and try another.
+        expectSuccess = true
         install(HttpTimeout) {
             connectTimeoutMillis = 3_500L
             requestTimeoutMillis = 5_500L
@@ -269,7 +272,10 @@ class PipedApi {
         }
 
         if (result.isEmpty() && lastError != null) {
-            throw lastError
+            throw IllegalStateException(
+                "Music search is temporarily unavailable. Please try again.",
+                lastError
+            )
         }
 
         if (result.isNotEmpty()) {
