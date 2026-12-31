@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 
 /**
  * Android playback backed by Media3 ExoPlayer with cross-protocol redirect support,
@@ -99,13 +100,13 @@ actual class AudioPlayer {
         exoPlayer?.let { return it }
         val context = AndroidAppContext.appContext.applicationContext
         val httpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .retryOnConnectionFailure(true)
             .build()
         val httpFactory = OkHttpDataSource.Factory(httpClient)
             .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(30_000)
         val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
