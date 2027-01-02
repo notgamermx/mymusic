@@ -9,6 +9,19 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/notgamermx/mymusic/releases/latest">
+    <img src="https://img.shields.io/github/v/release/notgamermx/mymusic?label=release" alt="Latest release">
+  </a>
+  <a href="https://github.com/notgamermx/mymusic/releases">
+    <img src="https://img.shields.io/github/downloads/notgamermx/mymusic/total" alt="Downloads">
+  </a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84" alt="Android 8.0 or later">
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/notgamermx/mymusic" alt="Licence">
+  </a>
+</p>
+
+<p align="center">
   <a href="https://notgamermx.github.io/mymusic/">Website</a> &bull;
   <a href="https://github.com/notgamermx/mymusic/releases">Releases</a> &bull;
   <a href="https://github.com/notgamermx/mymusic/issues">Report an Issue</a> &bull;
