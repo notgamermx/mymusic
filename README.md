@@ -8,7 +8,6 @@
   A free, open-source, ad-free music player for <strong>Android</strong> and <strong>Windows</strong> built with Kotlin Multiplatform &amp; Compose Multiplatform.
 </p>
 
-
 <p align="center">
   <a href="https://github.com/notgamermx/mymusic/releases/latest">
     <img src="https://img.shields.io/github/v/release/notgamermx/mymusic?label=release" alt="Latest release">
