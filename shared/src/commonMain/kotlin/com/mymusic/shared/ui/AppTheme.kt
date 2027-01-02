@@ -109,7 +109,7 @@ fun resolveAppTheme(
             cornerRadiusDp = 8,
             pillButtons = true,
             compactRows = true,
-            brandTag = "STREAMING • YTM STYLE"
+            brandTag = "HI-FI AUDIO"
         )
         AppThemeStyle.SPOTIFY -> ResolvedTheme(
             style = style,
@@ -128,7 +128,7 @@ fun resolveAppTheme(
             cornerRadiusDp = 12,
             pillButtons = true,
             compactRows = false,
-            brandTag = "MUSIC • SPOTIFY STYLE"
+            brandTag = "HI-FI AUDIO"
         )
         AppThemeStyle.AMAZON_MUSIC -> ResolvedTheme(
             style = style,
@@ -147,7 +147,7 @@ fun resolveAppTheme(
             cornerRadiusDp = 6,
             pillButtons = false,
             compactRows = false,
-            brandTag = "HD AUDIO • AMAZON STYLE"
+            brandTag = "LOSSLESS AUDIO"
         )
         AppThemeStyle.DEFAULT -> {
             val pal = SurfacePalettes.firstOrNull { it.id == surfaceId } ?: SurfacePalettes.first()
@@ -161,7 +161,7 @@ fun resolveAppTheme(
                 cornerRadiusDp = cornerRadiusDp,
                 pillButtons = false,
                 compactRows = compactRows,
-                brandTag = "AURA STUDIO"
+                brandTag = "LOSSLESS STUDIO"
             )
         }
     }
@@ -276,8 +276,8 @@ fun StudioTrackRow(
     val accent = theme.accent
     val radius = theme.cornerRadiusDp
     val compact = theme.compactRows
-    val rowShape = remember(radius) { RoundedCornerShape(radius.dp) }
-    val artworkRadius = remember(radius) { (radius - 2).coerceAtLeast(4) }
+    val rowShape = remember(radius) { RoundedCornerShape((radius + 2).dp) }
+    val artworkRadius = remember(radius) { radius.coerceAtLeast(6) }
     val artworkOverlayShape = remember(artworkRadius) { RoundedCornerShape(artworkRadius.dp) }
     val subtitle = remember(track.artist, track.genre, track.durationSeconds) {
         val cleanGenre = track.genre.takeUnless {
@@ -301,14 +301,16 @@ fun StudioTrackRow(
     }
     val currentBrush = if (isCurrent) {
         remember(accent, palette.elevated) {
-            Brush.horizontalGradient(listOf(accent.copy(alpha = 0.16f), palette.elevated))
+            Brush.horizontalGradient(listOf(accent.copy(alpha = 0.18f), palette.elevated.copy(alpha = 0.92f)))
         }
     } else null
 
     val rowBackgroundModifier = if (currentBrush != null) {
-        Modifier.background(currentBrush)
+        Modifier
+            .background(currentBrush)
+            .border(1.dp, accent.copy(alpha = 0.45f), rowShape)
     } else {
-        Modifier.background(palette.surface.copy(alpha = 0.72f))
+        Modifier.background(palette.surface.copy(alpha = 0.55f))
     }
 
     Row(
@@ -316,13 +318,8 @@ fun StudioTrackRow(
             .fillMaxWidth()
             .clip(rowShape)
             .then(rowBackgroundModifier)
-            .border(
-                width = 1.dp,
-                color = if (isCurrent) accent.copy(alpha = 0.75f) else palette.border.copy(alpha = 0.5f),
-                shape = rowShape
-            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = if (compact) 6.dp else 9.dp),
+            .padding(horizontal = 10.dp, vertical = if (compact) 7.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -330,14 +327,14 @@ fun StudioTrackRow(
                 artworkUrl = track.artworkUrl,
                 accent = accent,
                 elevated = palette.elevated,
-                modifier = Modifier.size(if (compact) 42.dp else 48.dp),
+                modifier = Modifier.size(if (compact) 44.dp else 52.dp),
                 cornerRadius = artworkRadius,
-                iconSize = 18
+                iconSize = 19
             )
             if (isCurrent) {
                 Box(
                     modifier = Modifier
-                        .size(if (compact) 42.dp else 48.dp)
+                        .size(if (compact) 44.dp else 52.dp)
                         .clip(artworkOverlayShape)
                         .background(Color.Black.copy(alpha = 0.52f)),
                     contentAlignment = Alignment.Center
@@ -347,20 +344,20 @@ fun StudioTrackRow(
             }
         }
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 text = track.title,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-                fontSize = 13.5.sp,
+                fontSize = 14.sp,
                 color = if (isCurrent) accent else palette.textPrimary
             )
             Text(
                 text = subtitle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 color = palette.textSecondary
             )
         }
@@ -374,21 +371,66 @@ fun StudioTrackRow(
                 )
             }
         } else {
-            IconButton(onClick = onToggleDownload, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onToggleDownload, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download,
                     contentDescription = "Download",
-                    tint = if (isDownloaded) accent else palette.textSecondary,
-                    modifier = Modifier.size(17.dp)
+                    tint = if (isDownloaded) accent else palette.textSecondary.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
-        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(36.dp)) {
             Icon(
                 imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 contentDescription = "Favorite",
-                tint = if (isFavorite) accent else palette.textSecondary,
-                modifier = Modifier.size(17.dp)
+                tint = if (isFavorite) accent else palette.textSecondary.copy(alpha = 0.78f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun ShimmerTrackRow(
+    palette: SurfacePalette,
+    radius: Int
+) {
+    val transition = rememberInfiniteTransition()
+    val alpha by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.62f,
+        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((radius + 2).dp))
+            .background(palette.surface.copy(alpha = 0.5f))
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(radius.coerceAtLeast(6).dp))
+                .background(palette.elevated.copy(alpha = alpha))
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.65f)
+                    .height(13.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.elevated.copy(alpha = alpha))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.42f)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(palette.elevated.copy(alpha = alpha * 0.8f))
             )
         }
     }
@@ -402,16 +444,17 @@ fun SmallIconBox(
     radius: Int,
     onClick: () -> Unit
 ) {
+    val shape = remember(radius) { RoundedCornerShape((radius + 2).dp) }
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(radius.dp))
-            .background(palette.surface)
-            .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
+            .size(38.dp)
+            .clip(shape)
+            .background(palette.elevated.copy(alpha = 0.72f))
+            .border(1.dp, palette.border.copy(alpha = 0.55f), shape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
+        Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp))
     }
 }
 
