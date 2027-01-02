@@ -280,11 +280,18 @@ fun StudioTrackRow(
     val artworkRadius = remember(radius) { (radius - 2).coerceAtLeast(4) }
     val artworkOverlayShape = remember(artworkRadius) { RoundedCornerShape(artworkRadius.dp) }
     val subtitle = remember(track.artist, track.genre, track.durationSeconds) {
+        val cleanGenre = track.genre.takeUnless {
+            it.isBlank() ||
+                it.equals("YouTube Music", ignoreCase = true) ||
+                it.equals("Spotify", ignoreCase = true) ||
+                it.equals("Spotify -> YouTube", ignoreCase = true) ||
+                it.equals("Audius", ignoreCase = true)
+        }
         buildString {
             append(track.artist)
-            if (track.genre.isNotBlank() && track.genre != "YouTube Music") {
+            if (cleanGenre != null) {
                 append(" • ")
-                append(track.genre)
+                append(cleanGenre)
             }
             if (track.durationSeconds > 0) {
                 append(" • ")
@@ -341,33 +348,14 @@ fun StudioTrackRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = track.title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 13.5.sp,
-                    color = if (isCurrent) accent else palette.textPrimary,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (track.provider == "youtube") {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFFF0033).copy(alpha = 0.16f))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = "YT",
-                            fontSize = 9.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFF4D6D)
-                        )
-                    }
-                }
-            }
+            Text(
+                text = track.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                fontSize = 13.5.sp,
+                color = if (isCurrent) accent else palette.textPrimary
+            )
             Text(
                 text = subtitle,
                 maxLines = 1,

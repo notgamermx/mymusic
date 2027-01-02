@@ -11,6 +11,25 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+enum class AudioQualityTier(val label: String) {
+    LOW("LOW"),
+    NORMAL("NORMAL"),
+    HIGH("HIGH"),
+    LOSSLESS("LOSSLESS");
+
+    companion object {
+        fun fromPreferences(audioQuality: String, dataSaver: Boolean): AudioQualityTier {
+            if (dataSaver) return LOW
+            return when (audioQuality.trim().lowercase()) {
+                "low" -> LOW
+                "normal" -> NORMAL
+                "high" -> HIGH
+                else -> LOSSLESS
+            }
+        }
+    }
+}
+
 /**
  * Common music provider contract separating the Compose UI and playback controller
  * from individual music backends (YouTube, Spotify, Audius, etc.).
@@ -21,7 +40,11 @@ interface MusicBackend {
 
     suspend fun search(query: String, limit: Int = 30): List<Track>
     suspend fun getTrending(limit: Int = 30): List<Track> = emptyList()
-    suspend fun resolveStreamUrl(track: Track, forceRefresh: Boolean = false): String
+    suspend fun resolveStreamUrl(
+        track: Track,
+        forceRefresh: Boolean = false,
+        quality: AudioQualityTier = AudioQualityTier.LOSSLESS
+    ): String
     fun invalidateStreamUrl(trackId: String) {}
     fun close() {}
 }
@@ -51,8 +74,11 @@ class YouTubeBackend(
     override suspend fun getTrending(limit: Int): List<Track> =
         api.getTrendingMusic().take(limit)
 
-    override suspend fun resolveStreamUrl(track: Track, forceRefresh: Boolean): String =
-        api.resolveAudioStreamUrl(track.id, forceRefresh)
+    override suspend fun resolveStreamUrl(
+        track: Track,
+        forceRefresh: Boolean,
+        quality: AudioQualityTier
+    ): String = api.resolveAudioStreamUrl(track.id, forceRefresh, quality)
 
     override fun invalidateStreamUrl(trackId: String) {
         api.invalidateStreamUrl(trackId)
@@ -78,8 +104,11 @@ class AudiusBackend(
     override suspend fun getTrending(limit: Int): List<Track> =
         api.getTrendingTracks(limit)
 
-    override suspend fun resolveStreamUrl(track: Track, forceRefresh: Boolean): String =
-        track.streamUrl
+    override suspend fun resolveStreamUrl(
+        track: Track,
+        forceRefresh: Boolean,
+        quality: AudioQualityTier
+    ): String = track.streamUrl
 
     override fun close() {
         api.close()
@@ -152,7 +181,7 @@ class SpotifyBackend(
                     title = cleanTitle,
                     artist = cleanArtist.ifBlank { bestMatch.artist },
                     artworkUrl = meta.thumbnailUrl ?: bestMatch.artworkUrl,
-                    genre = "Spotify -> YouTube"
+                    genre = ""
                 )
             ) + matched.drop(1)
         } else {
@@ -160,9 +189,9 @@ class SpotifyBackend(
                 Track(
                     id = "sp_$trackId",
                     title = cleanTitle,
-                    artist = cleanArtist.ifBlank { "Spotify Artist" },
+                    artist = cleanArtist.ifBlank { "Unknown Artist" },
                     durationSeconds = 0,
-                    genre = "Spotify",
+                    genre = "",
                     artworkUrl = meta.thumbnailUrl,
                     streamUrl = "",
                     provider = "spotify"
@@ -171,7 +200,11 @@ class SpotifyBackend(
         }
     }
 
-    override suspend fun resolveStreamUrl(track: Track, forceRefresh: Boolean): String {
+    override suspend fun resolveStreamUrl(
+        track: Track,
+        forceRefresh: Boolean,
+        quality: AudioQualityTier
+    ): String {
         val spotifyId = track.id.removePrefix("sp_")
         if (nativeEngine?.isAvailable == true) {
             nativeEngine.resolveNativeStreamUrl(spotifyId)?.takeIf { it.isNotBlank() }?.let { return it }
@@ -179,7 +212,7 @@ class SpotifyBackend(
         val query = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
         val fallbackTrack = fallbackPlaybackBackend.search(query, limit = 3).firstOrNull()
             ?: throw IllegalStateException("Could not find a playable stream for \"${track.title}\"")
-        return fallbackPlaybackBackend.resolveStreamUrl(fallbackTrack, forceRefresh)
+        return fallbackPlaybackBackend.resolveStreamUrl(fallbackTrack, forceRefresh, quality)
     }
 
     override fun close() {

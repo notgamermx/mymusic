@@ -15,7 +15,28 @@ class MusicBackendTest {
         private val resolvedUrl: String = "https://stream.example/audio.m4a"
     ) : MusicBackend {
         override suspend fun search(query: String, limit: Int): List<Track> = searchResults.take(limit)
-        override suspend fun resolveStreamUrl(track: Track, forceRefresh: Boolean): String = resolvedUrl
+        override suspend fun resolveStreamUrl(
+            track: Track,
+            forceRefresh: Boolean,
+            quality: AudioQualityTier
+        ): String = resolvedUrl
+    }
+
+    @Test
+    fun selectsLosslessAndQualityTiersCorrectly() {
+        val streams = listOf(
+            AudioStreamCandidate("https://cdn/low.m4a", "audio/mp4", 64_000L),
+            AudioStreamCandidate("https://cdn/mid.m4a", "audio/mp4", 128_000L),
+            AudioStreamCandidate("https://cdn/high.webm", "audio/webm; codecs=\"opus\"", 160_000L),
+            AudioStreamCandidate("https://cdn/master.flac", "audio/flac", 950_000L)
+        )
+        assertEquals("https://cdn/master.flac", selectBestAudioUrl(streams, AudioQualityTier.LOSSLESS))
+        assertEquals("https://cdn/low.m4a", selectBestAudioUrl(streams, AudioQualityTier.LOW))
+        assertEquals("https://cdn/mid.m4a", selectBestAudioUrl(streams, AudioQualityTier.NORMAL))
+        assertEquals("https://cdn/master.flac", selectBestAudioUrl(streams, AudioQualityTier.HIGH))
+
+        val lossyOnly = streams.filterNot { it.mimeType.contains("flac") }
+        assertEquals("https://cdn/high.webm", selectBestAudioUrl(lossyOnly, AudioQualityTier.LOSSLESS))
     }
 
     @Test

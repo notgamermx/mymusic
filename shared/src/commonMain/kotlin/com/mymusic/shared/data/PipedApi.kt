@@ -334,10 +334,15 @@ class PipedApi {
      * Resolve immediately before playback. The short TTL deliberately avoids
      * retaining signed URLs across app restarts or long listening sessions.
      */
-    suspend fun resolveAudioStreamUrl(trackId: String, forceRefresh: Boolean = false): String {
+    suspend fun resolveAudioStreamUrl(
+        trackId: String,
+        forceRefresh: Boolean = false,
+        quality: AudioQualityTier = AudioQualityTier.LOSSLESS
+    ): String {
         val videoId = trackId.removePrefix("yt_")
         require(videoId.isNotBlank()) { "A YouTube video ID is required" }
-        if (!forceRefresh) streamUrlCache.get(videoId)?.let { return it }
+        val cacheKey = "${videoId}_${quality.name}"
+        if (!forceRefresh) streamUrlCache.get(cacheKey)?.let { return it }
 
         val streamUrl = try {
             racePipedAndInvidious(
@@ -345,25 +350,24 @@ class PipedApi {
                     pipedRacer.execute { baseUrl ->
                         val response: PipedStreamsResponse =
                             client.get("$baseUrl/streams/$videoId").body()
-                        response.audioStreams
-                            .filter { it.url.isNotBlank() && it.mimeType.contains("audio", ignoreCase = true) }
-                            .maxWithOrNull(
-                                compareBy<PipedAudioStream> { it.mimeType.contains("audio/mp4", ignoreCase = true) }
-                                    .thenBy { it.bitrate }
-                            )
-                            ?.url
-                            ?: error("No audio stream found")
+                        selectBestAudioUrl(
+                            candidates = response.audioStreams
+                                .filter { it.url.isNotBlank() && it.mimeType.contains("audio", ignoreCase = true) }
+                                .map { AudioStreamCandidate(it.url, it.mimeType, it.bitrate.toLong()) },
+                            quality = quality
+                        ) ?: error("No audio stream found")
                     }
                 },
                 invidiousBlock = {
                     invidiousRacer.execute { baseUrl ->
                         val response: InvidiousVideoResponse =
                             client.get("$baseUrl/api/v1/videos/$videoId").body()
-                        response.adaptiveFormats
-                            .filter { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
-                            .maxByOrNull { it.bitrate }
-                            ?.url
-                            ?: error("No audio stream found")
+                        selectBestAudioUrl(
+                            candidates = response.adaptiveFormats
+                                .filter { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
+                                .map { AudioStreamCandidate(it.url, it.type, it.bitrate) },
+                            quality = quality
+                        ) ?: error("No audio stream found")
                     }
                 },
                 isValid = { it.isNotBlank() }
@@ -371,15 +375,19 @@ class PipedApi {
         } catch (ce: CancellationException) {
             throw ce
         } catch (error: Exception) {
-            throw IllegalStateException("No YouTube audio stream is currently available", error)
+            throw IllegalStateException("No audio stream is currently available", error)
         }
 
-        streamUrlCache.put(videoId, streamUrl)
+        streamUrlCache.put(cacheKey, streamUrl)
         return streamUrl
     }
 
     fun invalidateStreamUrl(videoId: String) {
-        streamUrlCache.invalidate(videoId.removePrefix("yt_"))
+        val clean = videoId.removePrefix("yt_")
+        streamUrlCache.invalidate(clean)
+        AudioQualityTier.entries.forEach { tier ->
+            streamUrlCache.invalidate("${clean}_${tier.name}")
+        }
     }
 
     private fun PipedStreamItem.toTrackOrNull(): Track? {
@@ -392,7 +400,7 @@ class PipedApi {
             title = title,
             artist = uploaderName,
             durationSeconds = duration,
-            genre = "YouTube Music",
+            genre = "",
             artworkUrl = thumbnail,
             streamUrl = "",
             provider = "youtube"
@@ -411,7 +419,7 @@ class PipedApi {
             title = title,
             artist = author,
             durationSeconds = lengthSeconds,
-            genre = "YouTube Music",
+            genre = "",
             artworkUrl = thumb,
             streamUrl = "",
             provider = "youtube"
@@ -422,5 +430,55 @@ class PipedApi {
         const val MAX_SEARCH_CACHE_ENTRIES = 64
         val VIDEO_ID_REGEX = Regex("(?:v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
         val RAW_VIDEO_ID_REGEX = Regex("[A-Za-z0-9_-]{11}")
+    }
+}
+
+internal data class AudioStreamCandidate(
+    val url: String,
+    val mimeType: String,
+    val bitrate: Long
+)
+
+internal fun selectBestAudioUrl(
+    candidates: List<AudioStreamCandidate>,
+    quality: AudioQualityTier
+): String? {
+    if (candidates.isEmpty()) return null
+
+    fun isLossless(mime: String): Boolean {
+        val lower = mime.lowercase()
+        return lower.contains("flac") || lower.contains("alac") || lower.contains("wav") || lower.contains("pcm")
+    }
+
+    fun codecRank(mime: String): Int {
+        val lower = mime.lowercase()
+        return when {
+            isLossless(lower) -> 4
+            lower.contains("opus") || lower.contains("webm") -> 3
+            lower.contains("mp4") || lower.contains("aac") || lower.contains("m4a") -> 2
+            else -> 1
+        }
+    }
+
+    return when (quality) {
+        AudioQualityTier.LOW -> {
+            candidates.minByOrNull { if (it.bitrate > 0L) it.bitrate else Long.MAX_VALUE }?.url
+        }
+        AudioQualityTier.NORMAL -> {
+            candidates.minByOrNull { kotlin.math.abs(it.bitrate - 128_000L) }?.url
+        }
+        AudioQualityTier.HIGH -> {
+            candidates.maxWithOrNull(
+                compareBy<AudioStreamCandidate> { it.bitrate }
+                    .thenBy { codecRank(it.mimeType) }
+            )?.url
+        }
+        AudioQualityTier.LOSSLESS -> {
+            candidates.maxWithOrNull(
+                compareBy<AudioStreamCandidate> { isLossless(it.mimeType) }
+                    .thenBy { it.bitrate }
+                    .thenBy { codecRank(it.mimeType) }
+            )?.url
+        }
     }
 }

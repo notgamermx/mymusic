@@ -33,9 +33,13 @@ class MusicCatalog(
     suspend fun getTrendingTracks(limit: Int = 30): List<Track> =
         audiusBackend.getTrending(limit)
 
-    suspend fun resolveStreamUrl(track: Track, forceRefresh: Boolean = false): String {
+    suspend fun resolveStreamUrl(
+        track: Track,
+        forceRefresh: Boolean = false,
+        quality: AudioQualityTier = AudioQualityTier.LOSSLESS
+    ): String {
         val backend = backendsByProvider[track.provider] ?: audiusBackend
-        return backend.resolveStreamUrl(track, forceRefresh)
+        return backend.resolveStreamUrl(track, forceRefresh, quality)
     }
 
     fun invalidateStreamUrl(track: Track) {

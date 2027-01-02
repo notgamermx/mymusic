@@ -145,6 +145,9 @@ fun MyMusicApp() {
     }
 
     val favoriteIds = remember(favorites) { favorites.mapTo(HashSet(favorites.size)) { it.id } }
+    val effectiveQuality = remember(prefs.audioQuality, prefs.dataSaver) {
+        AudioQualityTier.fromPreferences(prefs.audioQuality, prefs.dataSaver)
+    }
 
     val theme = remember(prefs.themeStyleId, prefs.surfaceId, prefs.accentId, prefs.cornerRadiusDp, prefs.compactRows) {
         resolveAppTheme(
@@ -236,7 +239,7 @@ fun MyMusicApp() {
             autoRefreshedTrackId = failedTrack.id
             val requestId = playbackRequestId
             catalog.invalidateStreamUrl(failedTrack)
-            runCatching { catalog.resolveStreamUrl(failedTrack, forceRefresh = true) }
+            runCatching { catalog.resolveStreamUrl(failedTrack, forceRefresh = true, quality = effectiveQuality) }
                 .onSuccess { freshUrl ->
                     if (requestId == playbackRequestId) {
                         player.play(
@@ -317,7 +320,7 @@ fun MyMusicApp() {
     }
 
     suspend fun resolveTrackStreamUrl(track: Track, forceRefresh: Boolean = false): String =
-        catalog.resolveStreamUrl(track, forceRefresh)
+        catalog.resolveStreamUrl(track, forceRefresh, effectiveQuality)
 
     fun playTrack(track: Track, sourceQueue: List<Track> = trendingTracks, actor: String = "You") {
         errorMessage = null
@@ -355,7 +358,7 @@ fun MyMusicApp() {
                     val nextTrack = activeQueue.getOrNull(nextIdx)
                     if (nextTrack != null && nextTrack.provider == "youtube" && downloads[nextTrack.id] == null) {
                         launch(Dispatchers.IO) {
-                            runCatching { catalog.resolveStreamUrl(nextTrack) }
+                            runCatching { catalog.resolveStreamUrl(nextTrack, quality = effectiveQuality) }
                         }
                     }
                 }
@@ -491,7 +494,7 @@ fun MyMusicApp() {
                 }
                 if (attempt.isFailure && (track.provider == "youtube" || track.provider == "spotify")) {
                     catalog.invalidateStreamUrl(track)
-                    downloadUrl = catalog.resolveStreamUrl(track, forceRefresh = true)
+                    downloadUrl = catalog.resolveStreamUrl(track, forceRefresh = true, quality = effectiveQuality)
                     attempt = PlatformServices.downloadFile(
                         url = downloadUrl,
                         fileName = "${track.id}.$fileExt"
@@ -890,6 +893,7 @@ fun MyMusicApp() {
                         playbackStateFlow = player.state,
                         isFavorite = track.id in favoriteIds,
                         isDownloaded = downloads.containsKey(track.id),
+                        audioQualityLabel = effectiveQuality.label,
                         downloadProgress = downloadProgressMap[track.id],
                         isShuffle = isShuffle,
                         repeatMode = repeatMode,
@@ -1627,19 +1631,6 @@ private fun ImprovedSearchScreen(
             },
             modifier = Modifier.fillMaxWidth()
         )
-        if (query.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    focusManager.clearFocus()
-                    val encodedQuery = query.trim().encodeURLPathPart()
-                    runCatching { uriHandler.openUri("https://open.spotify.com/search/$encodedQuery") }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Search on Spotify")
-            }
-        }
 
         if (isLoading && results == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1764,7 +1755,7 @@ private fun ImprovedSearchScreen(
                 if (results.youtubeMusic.isNotEmpty()) {
                     item(key = "hdr_ytm") {
                         Spacer(Modifier.height(6.dp))
-                        Text("YouTube Music", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        Text("Songs", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     }
                     items(results.youtubeMusic, key = { "ytm_${it.id}" }, contentType = { "track_row" }) { track ->
                         StudioTrackRow(
@@ -2754,7 +2745,8 @@ private fun NowPlayingScreen(
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
     onSelectQueueTrack: (Track) -> Unit,
-    onMoveQueueItem: (Int, Int) -> Unit
+    onMoveQueueItem: (Int, Int) -> Unit,
+    audioQualityLabel: String = "LOSSLESS"
 ) {
     val playbackState by playbackStateFlow.collectAsState()
     val palette = theme.palette
@@ -2767,11 +2759,7 @@ private fun NowPlayingScreen(
     var seekFraction by remember(track.id) { mutableStateOf(liveProgress) }
     val displayProgress = if (isSeeking) seekFraction else liveProgress
 
-    val sourceLabel = when {
-        isDownloaded -> "Offline File"
-        track.provider == "youtube" -> "YouTube Music"
-        else -> "Audius Stream"
-    }
+    val sourceLabel = if (isDownloaded) "Offline • $audioQualityLabel" else audioQualityLabel
 
     Box(
         modifier = Modifier

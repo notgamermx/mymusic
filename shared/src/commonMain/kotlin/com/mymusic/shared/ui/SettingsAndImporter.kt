@@ -257,6 +257,17 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("Streaming Audio Quality", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                Text(
+                    when {
+                        prefs.dataSaver -> "Data Saver active: streaming lowest-bitrate audio"
+                        prefs.audioQuality == "Lossless" -> "Lossless mode: prioritizes FLAC/WAV lossless streams when available, otherwise highest-bitrate master audio"
+                        prefs.audioQuality == "High" -> "High mode: highest-bitrate compressed audio"
+                        prefs.audioQuality == "Normal" -> "Normal mode: balanced ~128 kbps audio"
+                        else -> "Low mode: minimal bandwidth usage"
+                    },
+                    fontSize = 11.sp,
+                    color = palette.textSecondary
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("Low", "Normal", "High", "Lossless").forEach { q ->
                         val active = q == prefs.audioQuality
