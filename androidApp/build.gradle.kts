@@ -17,11 +17,47 @@ android {
         versionName = providers.gradleProperty("appVersion").orElse("1.0.0").get()
     }
 
+    val releaseStorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH")
+        .orElse(providers.gradleProperty("releaseStoreFile"))
+        .orNull
+    val releaseStorePass = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD")
+        .orElse(providers.gradleProperty("releaseStorePassword"))
+        .orNull
+    val releaseAlias = providers.environmentVariable("ANDROID_KEY_ALIAS")
+        .orElse(providers.gradleProperty("releaseKeyAlias"))
+        .orNull
+    val releaseKeyPass = providers.environmentVariable("ANDROID_KEY_PASSWORD")
+        .orElse(providers.gradleProperty("releaseKeyPassword"))
+        .orNull
+    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+        file(releaseStorePath).exists() &&
+        !releaseStorePass.isNullOrBlank() &&
+        !releaseAlias.isNullOrBlank() &&
+        !releaseKeyPass.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePass
+                keyAlias = releaseAlias
+                keyPassword = releaseKeyPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             isDebuggable = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

@@ -7,21 +7,23 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 enum class AppThemeStyle(val id: String, val label: String, val description: String) {
-    DEFAULT("default", "Default (AURA Studio)", "Studio Slate & Amber Gold precision interface"),
-    YOUTUBE_MUSIC("ytm", "YouTube Music", "Pure dark #030303 with crisp crimson & pill navigation"),
-    SPOTIFY("spotify", "Spotify", "Charcoal #121212 with vibrant green #1DB954 accents"),
-    AMAZON_MUSIC("amazon", "Amazon Music", "Deep navy #0A111A with electric cyan #00A8E1 highlights")
+    OLED_BLACK("oled_black", "OLED Black", "Pure #000000 black with crisp white controls"),
+    GLASSY("glassy", "Glassy", "Frosted translucent glass surfaces with ambient glow"),
+    DEFAULT("default", "Studio Slate", "Balanced dark studio surfaces with custom palette"),
+    YOUTUBE_MUSIC("ytm", "YouTube Music", "Pure dark #030303 with crimson accents"),
+    SPOTIFY("spotify", "Spotify", "Charcoal #121212 with emerald green accents"),
+    AMAZON_MUSIC("amazon", "Amazon Music", "Deep navy #0A111A with electric cyan highlights")
 }
 
 @Immutable
 @Serializable
 data class AppPreferences(
-    val themeStyleId: String = AppThemeStyle.DEFAULT.id,
-    val surfaceId: String = "slate",
-    val accentId: String = "amber",
-    val cornerRadiusDp: Int = 10,
+    val themeStyleId: String = AppThemeStyle.OLED_BLACK.id,
+    val surfaceId: String = "true_black",
+    val accentId: String = "white",
+    val cornerRadiusDp: Int = 12,
     val compactRows: Boolean = false,
-    val autoUpdatesEnabled: Boolean = true,
+    val autoUpdatesEnabled: Boolean = false,
     val audioQuality: String = "Lossless",
     val crossfadeSec: Float = 6f,
     val gapless: Boolean = true,
@@ -45,6 +47,14 @@ data class AppPlaylist(
 data class DownloadedTrackEntry(
     val track: Track,
     val localPath: String
+)
+
+@Immutable
+@Serializable
+data class RecentSearchEntry(
+    val query: String,
+    val subtitle: String = "",
+    val artworkUrl: String? = null
 )
 
 class AppRepository {
@@ -72,7 +82,8 @@ class AppRepository {
             "playlists",
             listOf(
                 AppPlaylist("p1", "Studio Late Night", "Warm analog synths & architectural beats."),
-                AppPlaylist("p2", "Deep Focus", "Minimalist textures for sustained concentration.")
+                AppPlaylist("p2", "Deep Focus", "Minimalist textures for sustained concentration."),
+                AppPlaylist("p3", "Chill Beats & Lo-Fi", "Relaxed lo-fi instrumentals and late-night grooves.")
             )
         )
 
@@ -87,11 +98,20 @@ class AppRepository {
         PlatformServices.writeText("listening_history", json.encodeToString(tracks.take(50)))
     }
 
-    fun loadSearchHistory(): List<String> =
-        decodeOrDefault("search_history", listOf("Lo-Fi", "Electronic", "Acoustic", "Focus"))
+    fun loadSearchHistory(): List<RecentSearchEntry> {
+        val raw = PlatformServices.readText("search_history") ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<RecentSearchEntry>>(raw)
+        }.getOrElse {
+            // Backward compatibility with previously saved List<String>
+            runCatching {
+                json.decodeFromString<List<String>>(raw).map { RecentSearchEntry(query = it) }
+            }.getOrDefault(emptyList())
+        }
+    }
 
-    fun saveSearchHistory(terms: List<String>) {
-        PlatformServices.writeText("search_history", json.encodeToString(terms.take(10)))
+    fun saveSearchHistory(entries: List<RecentSearchEntry>) {
+        PlatformServices.writeText("search_history", json.encodeToString(entries.take(10)))
     }
 
     fun loadDownloads(): Map<String, DownloadedTrackEntry> {

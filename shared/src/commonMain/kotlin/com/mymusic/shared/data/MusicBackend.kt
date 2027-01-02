@@ -1,5 +1,7 @@
 package com.mymusic.shared.data
 
+import androidx.compose.runtime.Immutable
+import com.mymusic.shared.player.isRealLosslessFormat
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -11,11 +13,11 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-enum class AudioQualityTier(val label: String) {
-    LOW("LOW"),
-    NORMAL("NORMAL"),
-    HIGH("HIGH"),
-    LOSSLESS("LOSSLESS");
+enum class AudioQualityTier(val label: String, val displayLabel: String) {
+    LOW("LOW", "Low"),
+    NORMAL("NORMAL", "Normal"),
+    HIGH("HIGH", "High"),
+    LOSSLESS("LOSSLESS", "Lossless FLAC");
 
     companion object {
         fun fromPreferences(audioQuality: String, dataSaver: Boolean): AudioQualityTier {
@@ -29,6 +31,16 @@ enum class AudioQualityTier(val label: String) {
         }
     }
 }
+
+@Immutable
+data class ResolvedAudioStream(
+    val url: String,
+    val mimeType: String = "",
+    val bitrate: Long = 0L,
+    val isLossless: Boolean = false,
+    val codecLabel: String = "",
+    val mirrorHost: String? = null
+)
 
 /**
  * Common music provider contract separating the Compose UI and playback controller
@@ -45,6 +57,27 @@ interface MusicBackend {
         forceRefresh: Boolean = false,
         quality: AudioQualityTier = AudioQualityTier.LOSSLESS
     ): String
+
+    suspend fun resolveStreamCandidates(
+        track: Track,
+        forceRefresh: Boolean = false,
+        quality: AudioQualityTier = AudioQualityTier.LOSSLESS,
+        excludedUrls: Set<String> = emptySet()
+    ): List<ResolvedAudioStream> {
+        val url = resolveStreamUrl(track, forceRefresh, quality)
+        if (url.isBlank() || url in excludedUrls) return emptyList()
+        return listOf(
+            ResolvedAudioStream(
+                url = url,
+                isLossless = isRealLosslessFormat(urlOrPath = url)
+            )
+        )
+    }
+
+    fun reportStreamFailure(trackId: String, failedUrl: String, mirrorHost: String? = null) {
+        invalidateStreamUrl(trackId)
+    }
+
     fun invalidateStreamUrl(trackId: String) {}
     fun close() {}
 }
@@ -59,8 +92,8 @@ interface SpotifyAudioEngine {
 }
 
 /**
- * YouTube Music backend powered by concurrent Piped + Invidious mirror racing
- * with short-TTL stream caching.
+ * YouTube Music backend powered by concurrent InnerTube + Piped + Invidious mirror racing
+ * with short-TTL stream caching and multi-candidate failover.
  */
 class YouTubeBackend(
     private val api: PipedApi = PipedApi()
@@ -80,6 +113,18 @@ class YouTubeBackend(
         quality: AudioQualityTier
     ): String = api.resolveAudioStreamUrl(track.id, forceRefresh, quality)
 
+    override suspend fun resolveStreamCandidates(
+        track: Track,
+        forceRefresh: Boolean,
+        quality: AudioQualityTier,
+        excludedUrls: Set<String>
+    ): List<ResolvedAudioStream> =
+        api.resolveAudioStreamCandidates(track.id, forceRefresh, quality, excludedUrls)
+
+    override fun reportStreamFailure(trackId: String, failedUrl: String, mirrorHost: String?) {
+        api.reportStreamFailure(trackId, failedUrl, mirrorHost)
+    }
+
     override fun invalidateStreamUrl(trackId: String) {
         api.invalidateStreamUrl(trackId)
     }
@@ -90,7 +135,7 @@ class YouTubeBackend(
 }
 
 /**
- * Audius backend for indie catalog discovery and direct MP3 streaming.
+ * Audius backend for indie catalog discovery and multi-node failover streaming.
  */
 class AudiusBackend(
     private val api: AudiusApi = AudiusApi()
@@ -108,7 +153,18 @@ class AudiusBackend(
         track: Track,
         forceRefresh: Boolean,
         quality: AudioQualityTier
-    ): String = track.streamUrl
+    ): String = resolveStreamCandidates(track, forceRefresh, quality).firstOrNull()?.url ?: track.streamUrl
+
+    override suspend fun resolveStreamCandidates(
+        track: Track,
+        forceRefresh: Boolean,
+        quality: AudioQualityTier,
+        excludedUrls: Set<String>
+    ): List<ResolvedAudioStream> = api.resolveStreamCandidates(track, excludedUrls)
+
+    override fun reportStreamFailure(trackId: String, failedUrl: String, mirrorHost: String?) {
+        api.reportStreamFailure(failedUrl, mirrorHost)
+    }
 
     override fun close() {
         api.close()
@@ -125,7 +181,7 @@ internal data class SpotifyOEmbedResponse(
 /**
  * Spotify backend that resolves Spotify track URLs / URIs via Spotify's public oEmbed
  * metadata endpoint and plays audio through either an optional native [SpotifyAudioEngine]
- * (e.g. Librespot/JNI) or seamlessly via [fallbackPlaybackBackend] (YouTube Music).
+ * or seamlessly via [fallbackPlaybackBackend] (YouTube Music).
  */
 class SpotifyBackend(
     private val fallbackPlaybackBackend: MusicBackend,
@@ -137,9 +193,9 @@ class SpotifyBackend(
     private val client = HttpClient {
         expectSuccess = true
         install(HttpTimeout) {
-            connectTimeoutMillis = 4_000L
-            requestTimeoutMillis = 6_000L
-            socketTimeoutMillis = 5_000L
+            connectTimeoutMillis = 5_000L
+            requestTimeoutMillis = 8_000L
+            socketTimeoutMillis = 6_000L
         }
         install(ContentNegotiation) {
             json(Json {
@@ -213,6 +269,26 @@ class SpotifyBackend(
         val fallbackTrack = fallbackPlaybackBackend.search(query, limit = 3).firstOrNull()
             ?: throw IllegalStateException("Could not find a playable stream for \"${track.title}\"")
         return fallbackPlaybackBackend.resolveStreamUrl(fallbackTrack, forceRefresh, quality)
+    }
+
+    override suspend fun resolveStreamCandidates(
+        track: Track,
+        forceRefresh: Boolean,
+        quality: AudioQualityTier,
+        excludedUrls: Set<String>
+    ): List<ResolvedAudioStream> {
+        val spotifyId = track.id.removePrefix("sp_")
+        if (nativeEngine?.isAvailable == true) {
+            nativeEngine.resolveNativeStreamUrl(spotifyId)
+                ?.takeIf { it.isNotBlank() && it !in excludedUrls }
+                ?.let { url ->
+                    return listOf(ResolvedAudioStream(url = url, isLossless = isRealLosslessFormat(urlOrPath = url)))
+                }
+        }
+        val query = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
+        val fallbackTrack = fallbackPlaybackBackend.search(query, limit = 3).firstOrNull()
+            ?: throw IllegalStateException("Could not find a playable stream for \"${track.title}\"")
+        return fallbackPlaybackBackend.resolveStreamCandidates(fallbackTrack, forceRefresh, quality, excludedUrls)
     }
 
     override fun close() {

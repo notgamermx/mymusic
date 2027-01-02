@@ -3,10 +3,12 @@ package com.mymusic.shared.player
 import android.content.ComponentName
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -21,11 +23,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Android playback controller backed by Media3 MediaController + PlaybackService.
- * Keeps audio playing in the background and exposes track metadata and transport
- * controls to the Android notification shade, lock screen, and Bluetooth devices.
+ * Inspects actual decoded audio track formats to verify real lossless playback,
+ * and fast-fails on permanent HTTP/source errors so multi-candidate failover is instant.
  */
 actual class AudioPlayer {
     private val _state = MutableStateFlow(PlaybackState())
@@ -43,6 +46,10 @@ actual class AudioPlayer {
     private var retryCount = 0
 
     private val listener = object : Player.Listener {
+        override fun onTracksChanged(tracks: Tracks) {
+            updateAudioFormatFromTracks(tracks)
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             val active = controller ?: return
             when (playbackState) {
@@ -56,6 +63,7 @@ actual class AudioPlayer {
                 }
                 Player.STATE_READY -> {
                     retryCount = 0
+                    updateAudioFormatFromTracks(active.currentTracks)
                     _state.value = _state.value.copy(
                         isLoading = false,
                         isPlaying = active.isPlaying,
@@ -101,6 +109,55 @@ actual class AudioPlayer {
         ensureControllerConnected()
     }
 
+    private fun updateAudioFormatFromTracks(tracks: Tracks) {
+        var detectedLossless = false
+        var detectedLabel: String? = null
+        var inspectedAudioTrack = false
+
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSelected(i)) continue
+                val format = group.getTrackFormat(i)
+                inspectedAudioTrack = true
+                val mime = format.sampleMimeType
+                val codecs = format.codecs
+                val isRealLossless = isRealLosslessFormat(
+                    mimeType = mime,
+                    codec = codecs,
+                    urlOrPath = currentUrl
+                )
+                detectedLossless = isRealLossless
+                detectedLabel = formatDisplayLabel(mime, codecs, format.sampleRate)
+                break
+            }
+            if (inspectedAudioTrack) break
+        }
+
+        if (inspectedAudioTrack) {
+            _state.value = _state.value.copy(
+                isLosslessStream = detectedLossless,
+                audioFormatLabel = detectedLabel
+            )
+        }
+    }
+
+    private fun formatDisplayLabel(mime: String?, codecs: String?, sampleRate: Int): String? {
+        val combined = listOfNotNull(mime, codecs).joinToString(" ").lowercase()
+        val codecTag = when {
+            combined.contains("flac") -> "FLAC"
+            combined.contains("alac") -> "ALAC"
+            combined.contains("wav") -> "WAV"
+            combined.contains("raw") || combined.contains("pcm") -> "PCM"
+            combined.contains("opus") -> "OPUS"
+            combined.contains("mp4a") || combined.contains("aac") -> "AAC"
+            combined.contains("mpeg") || combined.contains("mp3") -> "MP3"
+            else -> null
+        } ?: return null
+        val khz = if (sampleRate > 0) "${sampleRate / 1000}kHz" else null
+        return if (khz != null && isRealLosslessFormat(mime, codecs)) "$codecTag • $khz" else codecTag
+    }
+
     private fun ensureControllerConnected() {
         if (controller != null || controllerFuture != null) return
         val context = AndroidAppContext.appContext.applicationContext
@@ -141,6 +198,7 @@ actual class AudioPlayer {
             durationMs = active.duration.takeIf { it >= 0L } ?: 0L,
             volume = active.volume
         )
+        updateAudioFormatFromTracks(active.currentTracks)
         if (stateCode == Player.STATE_READY) {
             startPositionTicker()
         }
@@ -153,9 +211,19 @@ actual class AudioPlayer {
         metadata?.artworkUrl?.takeIf { it.isNotBlank() }?.let { art ->
             runCatching { metaBuilder.setArtworkUri(Uri.parse(art)) }
         }
+        val mediaUri = if (
+            url.startsWith("http://", ignoreCase = true) ||
+            url.startsWith("https://", ignoreCase = true) ||
+            url.startsWith("content://", ignoreCase = true) ||
+            url.startsWith("file://", ignoreCase = true)
+        ) {
+            Uri.parse(url)
+        } else {
+            Uri.fromFile(File(url))
+        }
         return MediaItem.Builder()
             .setMediaId(metadata?.trackId?.takeIf { it.isNotBlank() } ?: url)
-            .setUri(url)
+            .setUri(mediaUri)
             .setMediaMetadata(metaBuilder.build())
             .build()
     }
@@ -185,7 +253,12 @@ actual class AudioPlayer {
         retryCount = 0
         currentUrl = url
         currentMetadata = metadata
-        _state.value = PlaybackState(isLoading = true, volume = currentVolume)
+        _state.value = PlaybackState(
+            isLoading = true,
+            volume = currentVolume,
+            isLosslessStream = false,
+            audioFormatLabel = null
+        )
 
         val active = controller
         if (active != null) {
@@ -202,6 +275,23 @@ actual class AudioPlayer {
         PlaybackServiceBridge.onSkipPrevious = onPrevious
     }
 
+    private fun isPermanentStreamError(error: PlaybackException): Boolean {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+            PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> true
+            else -> false
+        }
+    }
+
     private fun retryPlayback(error: PlaybackException) {
         val active = controller ?: return
         val url = currentUrl ?: run {
@@ -209,24 +299,24 @@ actual class AudioPlayer {
             return
         }
 
-        if (retryCount >= MAX_RETRIES) {
+        // Fast-fail on HTTP 403/404/410 or unsupported format so upper layer switches candidate URL immediately
+        if (isPermanentStreamError(error) || retryCount >= MAX_TRANSIENT_RETRIES) {
             positionJob?.cancel()
             _state.value = _state.value.copy(
                 isPlaying = false,
                 isLoading = false,
-                error = error.message ?: "Playback failed after retries"
+                error = error.message ?: "Playback failed"
             )
             return
         }
 
         retryCount += 1
-        val attempt = retryCount
         val resumePosition = active.currentPosition.coerceAtLeast(0L)
         val metadata = currentMetadata
         _state.value = _state.value.copy(isPlaying = false, isLoading = true, error = null)
         retryJob?.cancel()
         retryJob = scope.launch {
-            delay(RETRY_DELAY_MS * attempt)
+            delay(RETRY_DELAY_MS)
             if (controller !== active || currentUrl != url) return@launch
             try {
                 val item = buildMediaItem(url, metadata)
@@ -309,10 +399,6 @@ actual class AudioPlayer {
         _state.value = PlaybackState(volume = currentVolume)
     }
 
-    /**
-     * Detaches this UI controller without stopping PlaybackService so music
-     * keeps playing in the background when the Activity is closed or recreated.
-     */
     actual fun release() {
         pendingPlay = null
         retryJob?.cancel()
@@ -329,7 +415,7 @@ actual class AudioPlayer {
     }
 
     private companion object {
-        const val MAX_RETRIES = 2
-        const val RETRY_DELAY_MS = 1_000L
+        const val MAX_TRANSIENT_RETRIES = 1
+        const val RETRY_DELAY_MS = 600L
     }
 }

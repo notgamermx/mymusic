@@ -5,8 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,367 +26,428 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     theme: ResolvedTheme,
     prefs: AppPreferences,
-    downloadedCount: Int,
-    updateInfo: UpdateInfo?,
-    isCheckingUpdate: Boolean,
-    updateDownloadProgress: Float?,
-    downloadedUpdatePath: String?,
-    updateStatusMessage: String?,
     onSelectThemeStyle: (AppThemeStyle) -> Unit,
     onSelectSurface: (String) -> Unit,
-    onSelectAccent: (String) -> Unit,
-    onSelectRadius: (Int) -> Unit,
-    onToggleCompact: () -> Unit,
-    onOpenImporter: () -> Unit,
-    onToggleAutoUpdates: () -> Unit,
-    onCheckForUpdates: () -> Unit,
-    onDownloadUpdate: () -> Unit,
-    onInstallUpdate: () -> Unit,
-    onClearDownloads: () -> Unit,
     onSelectQuality: (String) -> Unit,
     onCrossfadeChange: (Float) -> Unit,
     onToggleGapless: () -> Unit,
     onToggleNormalize: () -> Unit,
-    onToggleDataSaver: () -> Unit,
-    onToggleExplicit: () -> Unit,
-    onOpenSession: () -> Unit
+    onOpenImporter: () -> Unit
 ) {
     val palette = theme.palette
     val accent = theme.accent
-    val accentContrast = theme.accentContrast
-    val radius = theme.cornerRadiusDp
+    val cardShape = remember(theme.cornerRadiusDp) { RoundedCornerShape(14.dp) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-            Text("Theme Changer, Imports, Updates & Audio Engine", fontSize = 12.sp, color = palette.textSecondary)
-        }
+    var showThemePicker by remember { mutableStateOf(false) }
+    var showPalettePicker by remember { mutableStateOf(false) }
+    var showQualityPicker by remember { mutableStateOf(false) }
 
-        // Theme Changer
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(radius.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Palette, null, tint = accent, modifier = Modifier.size(18.dp))
-                    Text("Theme Changer", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+    val qualityTier = remember(prefs.audioQuality) {
+        AudioQualityTier.fromPreferences(prefs.audioQuality, dataSaver = false)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            item {
+                Text(
+                    text = "Settings",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary
+                )
+            }
+
+            // APPEARANCE
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("APPEARANCE", palette)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .themedSurface(theme, cardShape)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showThemePicker = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Theme",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = theme.style.label,
+                                    fontSize = 13.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        SettingsDivider(palette)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showPalettePicker = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Surface Palette",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = palette.name,
+                                    fontSize = 13.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+                    }
                 }
-                AppThemeStyle.entries.forEach { style ->
-                    val selected = prefs.themeStyleId == style.id
+            }
+
+            // AUDIO & PLAYBACK
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("AUDIO & PLAYBACK", palette)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .themedSurface(theme, cardShape)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showQualityPicker = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Streaming Quality",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = qualityTier.displayLabel,
+                                    fontSize = 13.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+
+                        SettingsDivider(palette)
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Crossfade",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "${prefs.crossfadeSec.toInt()}s",
+                                    fontSize = 13.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Slider(
+                                value = prefs.crossfadeSec,
+                                onValueChange = onCrossfadeChange,
+                                valueRange = 0f..12f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = accent,
+                                    activeTrackColor = accent.copy(alpha = 0.7f),
+                                    inactiveTrackColor = palette.border
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(28.dp)
+                            )
+                        }
+
+                        SettingsDivider(palette)
+
+                        MinimalSettingToggleRow(
+                            title = "Gapless Playback",
+                            checked = prefs.gapless,
+                            theme = theme,
+                            onToggle = onToggleGapless
+                        )
+
+                        SettingsDivider(palette)
+
+                        MinimalSettingToggleRow(
+                            title = "Normalize Volume",
+                            checked = prefs.normalizeVolume,
+                            theme = theme,
+                            onToggle = onToggleNormalize
+                        )
+                    }
+                }
+            }
+
+            // LIBRARY & DATA
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("LIBRARY & DATA", palette)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(radius.dp))
-                            .background(if (selected) accent.copy(alpha = 0.14f) else palette.appBg)
-                            .border(1.dp, if (selected) accent else palette.border, RoundedCornerShape(radius.dp))
-                            .clickable { onSelectThemeStyle(style) }
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .themedSurface(theme, cardShape)
+                            .clickable(onClick = onOpenImporter)
+                            .padding(horizontal = 16.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(style.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                            Text(style.description, fontSize = 11.sp, color = palette.textSecondary)
-                        }
-                        if (selected) {
-                            Icon(Icons.Default.CheckCircle, null, tint = accent, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-
-                if (prefs.themeStyleId == AppThemeStyle.DEFAULT.id) {
-                    Spacer(Modifier.height(4.dp))
-                    ThemeStudioFineTuning(
-                        palette = palette,
-                        accent = accent,
-                        accentContrast = accentContrast,
-                        surfaceId = prefs.surfaceId,
-                        accentId = prefs.accentId,
-                        radius = prefs.cornerRadiusDp,
-                        compactRows = prefs.compactRows,
-                        onSelectSurface = onSelectSurface,
-                        onSelectAccent = onSelectAccent,
-                        onSelectRadius = onSelectRadius,
-                        onToggleCompact = onToggleCompact
-                    )
-                }
-            }
-        }
-
-        // Import Liked Songs
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(radius.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
-                    .clickable(onClick = onOpenImporter)
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.FileUpload, null, tint = accent)
-                    Column {
-                        Text("Import Liked Songs", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                        Text("Import from JSON, CSV, or track list files", fontSize = 11.sp, color = palette.textSecondary)
-                    }
-                }
-                Icon(Icons.Default.ChevronRight, null, tint = palette.textSecondary)
-            }
-        }
-
-        // Automatic Application Updates
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(radius.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.SystemUpdate, null, tint = accent, modifier = Modifier.size(18.dp))
-                    Text("App Updates", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                }
-                Text(
-                    "Installed version: ${PlatformServices.getInstalledVersion()}",
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = palette.textSecondary
-                )
-                SettingToggleRow(
-                    title = "Automatic Updates",
-                    subtitle = "Periodically check for new releases",
-                    checked = prefs.autoUpdatesEnabled,
-                    palette = palette,
-                    onToggle = onToggleAutoUpdates
-                )
-                if (updateStatusMessage != null) {
-                    Text(updateStatusMessage, fontSize = 12.sp, color = accent)
-                }
-                if (updateDownloadProgress != null) {
-                    LinearProgressIndicator(
-                        progress = { updateDownloadProgress },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = accent
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = onCheckForUpdates,
-                        enabled = !isCheckingUpdate,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent),
-                        shape = RoundedCornerShape(radius.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Text(
-                            if (isCheckingUpdate) "Checking..." else "Check for Updates",
-                            color = accentContrast,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            text = "Import Liked Songs (JSON/CSV)",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary
                         )
                     }
-                    if (updateInfo?.isUpdateAvailable == true && updateInfo.downloadUrl != null && downloadedUpdatePath == null) {
-                        OutlinedButton(onClick = onDownloadUpdate, shape = RoundedCornerShape(radius.dp), modifier = Modifier.weight(1f)) {
-                            Text("Download v${updateInfo.latestVersion}", color = palette.textPrimary, fontSize = 12.sp)
-                        }
-                    }
-                    if (downloadedUpdatePath != null) {
-                        Button(
-                            onClick = onInstallUpdate,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                            shape = RoundedCornerShape(radius.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Install Update", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
                 }
             }
+
+            item { Spacer(Modifier.height(12.dp)) }
         }
 
-        // Session & Offline Downloads
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(radius.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        if (showThemePicker) {
+            ModalBottomOverlay(
+                theme = theme,
+                title = "Theme",
+                onDismiss = { showThemePicker = false }
             ) {
-                Column {
-                    Text("Offline Downloads", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                    Text("$downloadedCount tracks saved locally", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Session", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(onClick = onOpenSession))
-                    Text("Clear", color = Color(0xFFEF4444), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(onClick = onClearDownloads))
-                }
-            }
-        }
-
-        // Audio Engine
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(radius.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(radius.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Streaming Audio Quality", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Text(
-                    when {
-                        prefs.dataSaver -> "Data Saver active: streaming lowest-bitrate audio"
-                        prefs.audioQuality == "Lossless" -> "Lossless mode: prioritizes FLAC/WAV lossless streams when available, otherwise highest-bitrate master audio"
-                        prefs.audioQuality == "High" -> "High mode: highest-bitrate compressed audio"
-                        prefs.audioQuality == "Normal" -> "Normal mode: balanced ~128 kbps audio"
-                        else -> "Low mode: minimal bandwidth usage"
-                    },
-                    fontSize = 11.sp,
-                    color = palette.textSecondary
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("Low", "Normal", "High", "Lossless").forEach { q ->
-                        val active = q == prefs.audioQuality
-                        Box(
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppThemeStyle.entries.forEach { style ->
+                        val selected = prefs.themeStyleId == style.id
+                        val itemShape = RoundedCornerShape(12.dp)
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(radius.dp))
-                                .background(if (active) accent else palette.appBg)
-                                .clickable { onSelectQuality(q) }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .clip(itemShape)
+                                .background(if (selected) accent.copy(alpha = 0.14f) else palette.appBg.copy(alpha = 0.6f))
+                                .border(1.dp, if (selected) accent else palette.border, itemShape)
+                                .clickable {
+                                    onSelectThemeStyle(style)
+                                    if (style == AppThemeStyle.GLASSY) {
+                                        onSelectSurface("frosted_glass")
+                                    } else if (style == AppThemeStyle.OLED_BLACK) {
+                                        onSelectSurface("true_black")
+                                    }
+                                    showThemePicker = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(q, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (active) accentContrast else palette.textSecondary)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(style.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text(style.description, fontSize = 12.sp, color = palette.textSecondary)
+                            }
+                            if (selected) {
+                                Icon(Icons.Default.Check, null, tint = accent, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
-                Text("Crossfade: ${prefs.crossfadeSec.toInt()}s", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
-                Slider(value = prefs.crossfadeSec, onValueChange = onCrossfadeChange, valueRange = 0f..12f)
-                SettingToggleRow("Gapless Playback", "Eliminate silence between tracks", prefs.gapless, palette, onToggleGapless)
-                SettingToggleRow("Normalize Volume", "Consistent -14 LUFS loudness", prefs.normalizeVolume, palette, onToggleNormalize)
-                SettingToggleRow("Data Saver", "Cap stream bitrate on cellular", prefs.dataSaver, palette, onToggleDataSaver)
-                SettingToggleRow("Allow Explicit Content", "Show tracks labeled [E]", prefs.allowExplicit, palette, onToggleExplicit)
+            }
+        }
+
+        if (showPalettePicker) {
+            ModalBottomOverlay(
+                theme = theme,
+                title = "Surface Palette",
+                onDismiss = { showPalettePicker = false }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SurfacePalettes.forEach { sp ->
+                        val selected = prefs.surfaceId == sp.id
+                        val itemShape = RoundedCornerShape(12.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(itemShape)
+                                .background(if (selected) accent.copy(alpha = 0.14f) else palette.appBg.copy(alpha = 0.6f))
+                                .border(1.dp, if (selected) accent else palette.border, itemShape)
+                                .clickable {
+                                    onSelectSurface(sp.id)
+                                    showPalettePicker = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(sp.appBg)
+                                        .border(1.dp, palette.border, CircleShape)
+                                )
+                                Text(sp.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            }
+                            if (selected) {
+                                Icon(Icons.Default.Check, null, tint = accent, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showQualityPicker) {
+            ModalBottomOverlay(
+                theme = theme,
+                title = "Streaming Quality",
+                onDismiss = { showQualityPicker = false }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "Lossless" to "Lossless FLAC",
+                        "High" to "High",
+                        "Normal" to "Normal",
+                        "Low" to "Low"
+                    ).forEach { (key, label) ->
+                        val selected = prefs.audioQuality.equals(key, ignoreCase = true)
+                        val itemShape = RoundedCornerShape(12.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(itemShape)
+                                .background(if (selected) accent.copy(alpha = 0.14f) else palette.appBg.copy(alpha = 0.6f))
+                                .border(1.dp, if (selected) accent else palette.border, itemShape)
+                                .clickable {
+                                    onSelectQuality(key)
+                                    showQualityPicker = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text(
+                                    when (key) {
+                                        "Lossless" -> "Streams lossless FLAC/WAV when genuinely available"
+                                        "High" -> "Highest available audio bitrate"
+                                        "Normal" -> "Balanced streaming (~128 kbps)"
+                                        else -> "Reduced data usage"
+                                    },
+                                    fontSize = 11.5.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            if (selected) {
+                                Icon(Icons.Default.Check, null, tint = accent, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun ThemeStudioFineTuning(
-    palette: SurfacePalette,
-    accent: Color,
-    accentContrast: Color,
-    surfaceId: String,
-    accentId: String,
-    radius: Int,
-    compactRows: Boolean,
-    onSelectSurface: (String) -> Unit,
-    onSelectAccent: (String) -> Unit,
-    onSelectRadius: (Int) -> Unit,
-    onToggleCompact: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("SURFACE PALETTE", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(SurfacePalettes) { sp ->
-                val active = sp.id == surfaceId
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(radius.dp))
-                        .background(if (active) palette.elevated else palette.appBg)
-                        .border(1.dp, if (active) accent else palette.border, RoundedCornerShape(radius.dp))
-                        .clickable { onSelectSurface(sp.id) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(Modifier.size(12.dp).clip(CircleShape).background(sp.appBg).border(1.dp, palette.border, CircleShape))
-                    Text(sp.name, fontSize = 11.sp, color = palette.textPrimary)
-                }
-            }
-        }
-
-        Text("ACCENT COLOR", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(AccentOptions) { opt ->
-                val active = opt.id == accentId
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(radius.dp))
-                        .background(if (active) palette.elevated else palette.appBg)
-                        .border(1.dp, if (active) accent else palette.border, RoundedCornerShape(radius.dp))
-                        .clickable { onSelectAccent(opt.id) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(Modifier.size(12.dp).clip(CircleShape).background(opt.color))
-                    Text(opt.name, fontSize = 11.sp, color = palette.textPrimary)
-                }
-            }
-        }
-
-        Text("CORNER GEOMETRY", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = palette.textSecondary)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            listOf(4 to "Sharp", 10 to "Balanced", 16 to "Soft").forEach { (r, label) ->
-                val active = radius == r
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(r.dp))
-                        .background(if (active) accent else palette.appBg)
-                        .clickable { onSelectRadius(r) }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (active) accentContrast else palette.textSecondary)
-                }
-            }
-        }
-
-        SettingToggleRow("Compact Track Rows", "Tighter vertical spacing", compactRows, palette, onToggleCompact)
-    }
+private fun SettingsSectionHeader(title: String, palette: SurfacePalette) {
+    Text(
+        text = title,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = palette.textSecondary,
+        letterSpacing = 0.9.sp,
+        modifier = Modifier.padding(start = 4.dp)
+    )
 }
 
 @Composable
-fun SettingToggleRow(
+private fun SettingsDivider(palette: SurfacePalette) {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        thickness = 0.5.dp,
+        color = palette.border.copy(alpha = 0.55f)
+    )
+}
+
+@Composable
+private fun MinimalSettingToggleRow(
     title: String,
-    subtitle: String,
     checked: Boolean,
-    palette: SurfacePalette,
+    theme: ResolvedTheme,
     onToggle: () -> Unit
 ) {
+    val palette = theme.palette
+    val accent = theme.accent
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-            Text(subtitle, fontSize = 11.sp, color = palette.textSecondary)
-        }
-        Switch(checked = checked, onCheckedChange = { onToggle() })
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.textPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = palette.appBg,
+                checkedTrackColor = accent,
+                checkedBorderColor = accent,
+                uncheckedThumbColor = palette.textSecondary,
+                uncheckedTrackColor = palette.elevated,
+                uncheckedBorderColor = palette.border
+            )
+        )
     }
 }
 
@@ -411,7 +469,7 @@ fun ImportLikedSongsModal(
     var progress by remember { mutableStateOf<ImportProgress?>(null) }
     var summary by remember { mutableStateOf<ImportSummary?>(null) }
 
-    ModalBottomOverlay(palette = palette, radius = radius, title = "Import Liked Songs", onDismiss = onDismiss) {
+    ModalBottomOverlay(theme = theme, title = "Import Liked Songs", onDismiss = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 "Pick a JSON/CSV/TXT file or paste tracks below (JSON array or 'Artist - Title' lines).",
@@ -444,7 +502,7 @@ fun ImportLikedSongsModal(
                 },
                 placeholder = {
                     Text(
-                        "[{\"title\": \"Sweater Weather\", \"artist\": \"ZEVY\"}]",
+                        "[{\"title\": \"Country Roads\", \"artist\": \"Hermes House Band\"}]",
                         fontSize = 11.sp,
                         color = palette.textSecondary
                     )
@@ -480,7 +538,11 @@ fun ImportLikedSongsModal(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text("Import Complete", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = accent)
-                    Text("Matched: ${s.matchedCount} • Duplicates skipped: ${s.duplicateCount} • Failed: ${s.failedCount}", fontSize = 12.sp, color = palette.textPrimary)
+                    Text(
+                        "Matched: ${s.matchedCount} • Duplicates skipped: ${s.duplicateCount} • Failed: ${s.failedCount}",
+                        fontSize = 12.sp,
+                        color = palette.textPrimary
+                    )
                 }
             }
 

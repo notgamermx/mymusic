@@ -1,8 +1,6 @@
 package com.mymusic.shared.platform
 
 import android.content.Context
-import android.content.Intent
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -140,21 +138,7 @@ actual object PlatformServices {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    actual fun installUpdatePackage(path: String): Boolean {
-        return try {
-            val ctx = AndroidAppContext.appContext
-            val file = File(path)
-            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            ctx.startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
+    actual fun installUpdatePackage(path: String): Boolean = false
 
     actual fun pickTextFile(onResult: (String?) -> Unit) {
         val launcher = AndroidAppContext.filePickerLauncher

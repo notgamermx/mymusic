@@ -1,6 +1,7 @@
 package com.mymusic.shared.data
 
 import androidx.compose.runtime.Immutable
+import com.mymusic.shared.player.isRealLosslessFormat
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -18,14 +19,25 @@ data class SearchResultsGroup(
 )
 
 class AudiusApi {
-    private val baseUrl = "https://discoveryprovider.audius.co/v1"
     private val appName = "MyMusic"
+    private val discoveryRacer = InstanceRacer(
+        instances = listOf(
+            "https://discoveryprovider.audius.co",
+            "https://discoveryprovider2.audius.co",
+            "https://discoveryprovider3.audius.co",
+            "https://audius-discovery-1.cultur3stake.com",
+            "https://dn1.monophonic.digital"
+        ),
+        cooldownMillis = 90_000L,
+        hedgeDelayMillis = 600L
+    )
 
     private val client = HttpClient {
+        expectSuccess = true
         install(HttpTimeout) {
-            connectTimeoutMillis = 10_000L
-            requestTimeoutMillis = 15_000L
-            socketTimeoutMillis = 15_000L
+            connectTimeoutMillis = 8_000L
+            requestTimeoutMillis = 12_000L
+            socketTimeoutMillis = 10_000L
         }
         install(ContentNegotiation) {
             json(Json {
@@ -44,11 +56,15 @@ class AudiusApi {
 
     suspend fun getTrendingTracks(limit: Int = 30): List<Track> {
         cachedTrending?.let { if (it.isNotEmpty()) return it }
-        val response: AudiusTracksResponse = client.get("$baseUrl/tracks/trending") {
-            parameter("app_name", appName)
-            parameter("limit", limit)
-        }.body()
-        val tracks = response.data.map { it.toTrack() }
+        val tracks = discoveryRacer.execute { host ->
+            val response: AudiusTracksResponse = client.get("$host/v1/tracks/trending") {
+                parameter("app_name", appName)
+                parameter("limit", limit)
+            }.body()
+            val mapped = response.data.map { it.toTrack(host) }
+            if (mapped.isEmpty()) error("Empty Audius trending response")
+            mapped
+        }
         if (tracks.isNotEmpty()) cachedTrending = tracks
         return tracks
     }
@@ -64,13 +80,14 @@ class AudiusApi {
         val cacheKey = cleanQuery.lowercase()
         searchCache[cacheKey]?.let { return it }
 
-        val response: AudiusTracksResponse = client.get("$baseUrl/tracks/search") {
-            parameter("query", cleanQuery)
-            parameter("app_name", appName)
-            parameter("limit", limit)
-        }.body()
-
-        val all = response.data.map { it.toTrack() }
+        val all = discoveryRacer.execute { host ->
+            val response: AudiusTracksResponse = client.get("$host/v1/tracks/search") {
+                parameter("query", cleanQuery)
+                parameter("app_name", appName)
+                parameter("limit", limit)
+            }.body()
+            response.data.map { it.toTrack(host) }
+        }
         val (alternates, originals) = all.partition { isAlternateVersion(it.title) }
 
         val sortedOriginals = originals.sortedByDescending { relevanceScore(it, cleanQuery, isOriginal = true) }
@@ -79,6 +96,53 @@ class AudiusApi {
         val grouped = SearchResultsGroup(sortedOriginals, sortedAlternates)
         if (all.isNotEmpty()) searchCache[cacheKey] = grouped
         return grouped
+    }
+
+    /**
+     * Builds an ordered failover list of Audius stream URLs across healthy discovery hosts
+     * so if one discovery/content node returns 404/500/timeout, playback switches immediately.
+     */
+    fun resolveStreamCandidates(
+        track: Track,
+        excludedUrls: Set<String> = emptySet()
+    ): List<ResolvedAudioStream> {
+        val rawId = track.id.trim()
+        val urls = buildList {
+            if (track.streamUrl.isNotBlank()) {
+                val host = extractHost(track.streamUrl)
+                add(track.streamUrl to host)
+            }
+            if (rawId.isNotBlank() && !rawId.startsWith("yt_") && !rawId.startsWith("sp_")) {
+                discoveryRacer.healthyInstances().forEach { host ->
+                    add("$host/v1/tracks/$rawId/stream?app_name=$appName" to host)
+                }
+            }
+        }
+            .distinctBy { it.first }
+            .filterNot { it.first in excludedUrls }
+
+        return urls.map { (url, host) ->
+            ResolvedAudioStream(
+                url = url,
+                mimeType = "audio/mpeg",
+                bitrate = 320_000L,
+                isLossless = isRealLosslessFormat(mimeType = "audio/mpeg", urlOrPath = url),
+                codecLabel = "MP3",
+                mirrorHost = host
+            )
+        }
+    }
+
+    fun reportStreamFailure(failedUrl: String, mirrorHost: String? = null) {
+        val host = mirrorHost ?: extractHost(failedUrl)
+        if (!host.isNullOrBlank()) {
+            discoveryRacer.reportFailure(host)
+        }
+    }
+
+    private fun extractHost(url: String): String? {
+        val idx = url.indexOf("/v1/")
+        return if (idx > 0) url.substring(0, idx) else null
     }
 
     private fun isAlternateVersion(title: String): Boolean {
@@ -104,13 +168,13 @@ class AudiusApi {
         return score
     }
 
-    private fun AudiusTrackDto.toTrack(): Track = Track(
+    private fun AudiusTrackDto.toTrack(host: String): Track = Track(
         id = id,
         title = title,
         artist = user?.name ?: "Unknown Artist",
         durationSeconds = duration,
         genre = genre.orEmpty(),
         artworkUrl = artwork?.medium ?: artwork?.small,
-        streamUrl = "$baseUrl/tracks/$id/stream?app_name=$appName"
+        streamUrl = "$host/v1/tracks/$id/stream?app_name=$appName"
     )
 }
