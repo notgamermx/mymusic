@@ -28,7 +28,10 @@ data class ImportSummary(
     val failedItems: List<String>
 )
 
-class LikedSongsImporter(private val api: AudiusApi) {
+class LikedSongsImporter(
+    private val api: AudiusApi,
+    private val primaryBackend: MusicBackend? = null
+) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun parseInput(rawText: String): Result<List<ImportedTrackQuery>> {
@@ -130,9 +133,14 @@ class LikedSongsImporter(private val api: AudiusApi) {
             onProgress(ImportProgress(idx + 1, queries.size, q.title))
             val searchStr = listOf(q.title, q.artist).filter { it.isNotBlank() }.joinToString(" ")
             val found = try {
-                api.searchTracksRanked(searchStr, limit = 8).let { it.originals + it.alternates }.firstOrNull()
+                primaryBackend?.search(searchStr, limit = 5)?.firstOrNull()
+                    ?: api.searchTracksRanked(searchStr, limit = 8).let { it.originals + it.alternates }.firstOrNull()
             } catch (_: Exception) {
-                null
+                try {
+                    api.searchTracksRanked(searchStr, limit = 8).let { it.originals + it.alternates }.firstOrNull()
+                } catch (_: Exception) {
+                    null
+                }
             }
 
             if (found == null) {

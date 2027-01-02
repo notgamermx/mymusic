@@ -232,49 +232,91 @@ class PipedApi {
         }
     }
 
+    private suspend fun <T> racePipedAndInvidious(
+        pipedBlock: suspend () -> T,
+        invidiousBlock: suspend () -> T,
+        isValid: (T) -> Boolean = { true }
+    ): T = coroutineScope {
+        val results = Channel<Result<T>>(capacity = 2)
+        val jobs = listOf(
+            launch {
+                val res = try {
+                    val value = pipedBlock()
+                    if (isValid(value)) Result.success(value)
+                    else Result.failure(IllegalStateException("Empty Piped result"))
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                results.trySend(res)
+            },
+            launch {
+                val res = try {
+                    val value = invidiousBlock()
+                    if (isValid(value)) Result.success(value)
+                    else Result.failure(IllegalStateException("Empty Invidious result"))
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                results.trySend(res)
+            }
+        )
+
+        var lastError: Throwable? = null
+        try {
+            repeat(2) {
+                val outcome = results.receive()
+                if (outcome.isSuccess) {
+                    jobs.forEach { it.cancel() }
+                    return@coroutineScope outcome.getOrThrow()
+                } else {
+                    lastError = outcome.exceptionOrNull()
+                }
+            }
+        } finally {
+            jobs.forEach { it.cancel() }
+            results.close()
+        }
+        throw (lastError as? Exception) ?: IllegalStateException("All music providers failed", lastError)
+    }
+
     suspend fun searchMusic(query: String, limit: Int = 25): List<Track> {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return emptyList()
         val key = cleanQuery.lowercase() to limit
         cachedSearches[key]?.let { return it }
 
-        var lastError: Exception? = null
-        var result: List<Track> = emptyList()
-
-        try {
-            result = pipedRacer.execute { baseUrl ->
-                val response: PipedSearchResponse = client.get("$baseUrl/search") {
-                    parameter("q", cleanQuery)
-                    parameter("filter", "music_songs")
-                }.body()
-                response.items.mapNotNull { it.toTrackOrNull() }.take(limit)
-            }
+        val result = try {
+            racePipedAndInvidious(
+                pipedBlock = {
+                    pipedRacer.execute { baseUrl ->
+                        val response: PipedSearchResponse = client.get("$baseUrl/search") {
+                            parameter("q", cleanQuery)
+                            parameter("filter", "music_songs")
+                        }.body()
+                        response.items.mapNotNull { it.toTrackOrNull() }.take(limit)
+                    }
+                },
+                invidiousBlock = {
+                    invidiousRacer.execute { baseUrl ->
+                        val response: List<InvidiousSearchItem> = client.get("$baseUrl/api/v1/search") {
+                            parameter("q", cleanQuery)
+                            parameter("type", "video")
+                        }.body()
+                        response.mapNotNull { it.toTrackOrNull() }.take(limit)
+                    }
+                },
+                isValid = { it.isNotEmpty() }
+            )
         } catch (ce: CancellationException) {
             throw ce
         } catch (error: Exception) {
-            lastError = error
-        }
-
-        if (result.isEmpty()) {
-            try {
-                result = invidiousRacer.execute { baseUrl ->
-                    val response: List<InvidiousSearchItem> = client.get("$baseUrl/api/v1/search") {
-                        parameter("q", cleanQuery)
-                        parameter("type", "video")
-                    }.body()
-                    response.mapNotNull { it.toTrackOrNull() }.take(limit)
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (error: Exception) {
-                if (lastError == null) lastError = error
-            }
-        }
-
-        if (result.isEmpty() && lastError != null) {
             throw IllegalStateException(
                 "Music search is temporarily unavailable. Please try again.",
-                lastError
+                error
             )
         }
 
@@ -297,48 +339,41 @@ class PipedApi {
         require(videoId.isNotBlank()) { "A YouTube video ID is required" }
         if (!forceRefresh) streamUrlCache.get(videoId)?.let { return it }
 
-        var lastError: Exception? = null
-        var resolved: String? = null
-
-        try {
-            resolved = pipedRacer.execute { baseUrl ->
-                val response: PipedStreamsResponse =
-                    client.get("$baseUrl/streams/$videoId").body()
-                response.audioStreams
-                    .filter { it.url.isNotBlank() && it.mimeType.contains("audio", ignoreCase = true) }
-                    .maxWithOrNull(
-                        compareBy<PipedAudioStream> { it.mimeType.contains("audio/mp4", ignoreCase = true) }
-                            .thenBy { it.bitrate }
-                    )
-                    ?.url
-                    ?: error("No audio stream found")
-            }
+        val streamUrl = try {
+            racePipedAndInvidious(
+                pipedBlock = {
+                    pipedRacer.execute { baseUrl ->
+                        val response: PipedStreamsResponse =
+                            client.get("$baseUrl/streams/$videoId").body()
+                        response.audioStreams
+                            .filter { it.url.isNotBlank() && it.mimeType.contains("audio", ignoreCase = true) }
+                            .maxWithOrNull(
+                                compareBy<PipedAudioStream> { it.mimeType.contains("audio/mp4", ignoreCase = true) }
+                                    .thenBy { it.bitrate }
+                            )
+                            ?.url
+                            ?: error("No audio stream found")
+                    }
+                },
+                invidiousBlock = {
+                    invidiousRacer.execute { baseUrl ->
+                        val response: InvidiousVideoResponse =
+                            client.get("$baseUrl/api/v1/videos/$videoId").body()
+                        response.adaptiveFormats
+                            .filter { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
+                            .maxByOrNull { it.bitrate }
+                            ?.url
+                            ?: error("No audio stream found")
+                    }
+                },
+                isValid = { it.isNotBlank() }
+            )
         } catch (ce: CancellationException) {
             throw ce
         } catch (error: Exception) {
-            lastError = error
+            throw IllegalStateException("No YouTube audio stream is currently available", error)
         }
 
-        if (resolved == null) {
-            try {
-                resolved = invidiousRacer.execute { baseUrl ->
-                    val response: InvidiousVideoResponse =
-                        client.get("$baseUrl/api/v1/videos/$videoId").body()
-                    response.adaptiveFormats
-                        .filter { it.url.isNotBlank() && it.type.contains("audio", ignoreCase = true) }
-                        .maxByOrNull { it.bitrate }
-                        ?.url
-                        ?: error("No audio stream found")
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (error: Exception) {
-                lastError = error
-            }
-        }
-
-        val streamUrl = resolved ?: throw lastError
-            ?: IllegalStateException("No YouTube audio stream is currently available")
         streamUrlCache.put(videoId, streamUrl)
         return streamUrl
     }

@@ -46,11 +46,13 @@ import androidx.compose.ui.unit.sp
 import com.mymusic.shared.data.*
 import com.mymusic.shared.platform.PlatformServices
 import com.mymusic.shared.player.AudioPlayer
+import com.mymusic.shared.player.PlaybackMetadata
 import com.mymusic.shared.player.PlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -74,7 +76,7 @@ fun MyMusicApp() {
     val catalog = remember { MusicCatalog(api, youtubeApi) }
     val repository = remember { AppRepository() }
     val lyricsService = remember { LyricsService() }
-    val importer = remember { LikedSongsImporter(api) }
+    val importer = remember { LikedSongsImporter(api, primaryBackend = catalog.youtubeBackend) }
     val updater = remember { AppUpdater() }
     val player = remember { AudioPlayer() }
     val isPlaying by remember(player) {
@@ -98,20 +100,43 @@ fun MyMusicApp() {
     DisposableEffect(Unit) {
         onDispose {
             player.release()
-            api.close()
-            youtubeApi.close()
+            catalog.close()
             lyricsService.close()
             updater.close()
         }
     }
 
-    // Persisted State
-    var prefs by remember { mutableStateOf(repository.loadPreferences()) }
-    var favorites by remember { mutableStateOf(repository.loadLikedSongs()) }
-    var playlists by remember { mutableStateOf(repository.loadPlaylists()) }
-    var listeningHistory by remember { mutableStateOf(repository.loadListeningHistory()) }
-    var recentSearches by remember { mutableStateOf(repository.loadSearchHistory()) }
-    var downloads by remember { mutableStateOf(repository.loadDownloads()) }
+    // Persisted State (loaded asynchronously off the main thread for fast startup)
+    var prefs by remember { mutableStateOf(AppPreferences()) }
+    var favorites by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var playlists by remember { mutableStateOf<List<AppPlaylist>>(emptyList()) }
+    var listeningHistory by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var recentSearches by remember { mutableStateOf<List<String>>(emptyList()) }
+    var downloads by remember { mutableStateOf<Map<String, DownloadedTrackEntry>>(emptyMap()) }
+
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) {
+            listOf(
+                repository.loadPreferences(),
+                repository.loadLikedSongs(),
+                repository.loadPlaylists(),
+                repository.loadListeningHistory(),
+                repository.loadSearchHistory(),
+                repository.loadDownloads()
+            )
+        }
+        prefs = loaded[0] as AppPreferences
+        @Suppress("UNCHECKED_CAST")
+        favorites = loaded[1] as List<Track>
+        @Suppress("UNCHECKED_CAST")
+        playlists = loaded[2] as List<AppPlaylist>
+        @Suppress("UNCHECKED_CAST")
+        listeningHistory = loaded[3] as List<Track>
+        @Suppress("UNCHECKED_CAST")
+        recentSearches = loaded[4] as List<String>
+        @Suppress("UNCHECKED_CAST")
+        downloads = loaded[5] as Map<String, DownloadedTrackEntry>
+    }
 
     fun updatePrefs(transform: (AppPreferences) -> AppPreferences) {
         val updated = transform(prefs)
@@ -204,16 +229,26 @@ fun MyMusicApp() {
     LaunchedEffect(playbackError, currentTrack?.id) {
         val failedTrack = currentTrack
         if (playbackError != null &&
-            failedTrack?.provider == "youtube" &&
+            failedTrack != null &&
+            (failedTrack.provider == "youtube" || failedTrack.provider == "spotify") &&
             autoRefreshedTrackId != failedTrack.id
         ) {
             autoRefreshedTrackId = failedTrack.id
             val requestId = playbackRequestId
-            val videoId = failedTrack.id.removePrefix("yt_")
-            youtubeApi.invalidateStreamUrl(videoId)
-            runCatching { youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true) }
+            catalog.invalidateStreamUrl(failedTrack)
+            runCatching { catalog.resolveStreamUrl(failedTrack, forceRefresh = true) }
                 .onSuccess { freshUrl ->
-                    if (requestId == playbackRequestId) player.play(freshUrl)
+                    if (requestId == playbackRequestId) {
+                        player.play(
+                            freshUrl,
+                            PlaybackMetadata(
+                                trackId = failedTrack.id,
+                                title = failedTrack.title,
+                                artist = failedTrack.artist,
+                                artworkUrl = failedTrack.artworkUrl
+                            )
+                        )
+                    }
                 }
                 .onFailure { refreshError ->
                     if (requestId == playbackRequestId) {
@@ -266,9 +301,10 @@ fun MyMusicApp() {
         }
     }
 
-    // Fetch & translate lyrics whenever currentTrack or targetLanguage changes
-    LaunchedEffect(currentTrack?.id, targetLanguage) {
+    // Fetch & translate lyrics lazily only when the Lyrics view is actually open
+    LaunchedEffect(currentTrack?.id, targetLanguage, showNowPlaying, playerSubView) {
         val track = currentTrack ?: return@LaunchedEffect
+        if (!showNowPlaying || playerSubView != "lyrics") return@LaunchedEffect
         isLoadingLyrics = true
         val fetched = lyricsService.getLyrics(track)
         lyricsResult = fetched
@@ -281,11 +317,7 @@ fun MyMusicApp() {
     }
 
     suspend fun resolveTrackStreamUrl(track: Track, forceRefresh: Boolean = false): String =
-        if (track.provider == "youtube") {
-            youtubeApi.resolveAudioStreamUrl(track.id, forceRefresh)
-        } else {
-            track.streamUrl
-        }
+        catalog.resolveStreamUrl(track, forceRefresh)
 
     fun playTrack(track: Track, sourceQueue: List<Track> = trendingTracks, actor: String = "You") {
         errorMessage = null
@@ -301,6 +333,12 @@ fun MyMusicApp() {
         persistAsync { repository.saveListeningHistory(updatedHistory) }
 
         val localEntry = downloads[track.id]
+        val metadata = PlaybackMetadata(
+            trackId = track.id,
+            title = track.title,
+            artist = track.artist,
+            artworkUrl = track.artworkUrl
+        )
         player.stop()
         scope.launch {
             try {
@@ -309,7 +347,18 @@ fun MyMusicApp() {
                 } else {
                     resolveTrackStreamUrl(track)
                 }
-                if (requestId == playbackRequestId) player.play(playableSource)
+                if (requestId == playbackRequestId) {
+                    player.play(playableSource, metadata)
+                    // Prefetch the next queue track's stream URL in the background for instant skipping
+                    val activeQueue = if (sourceQueue.isNotEmpty()) sourceQueue else queue
+                    val nextIdx = activeQueue.indexOfFirst { it.id == track.id } + 1
+                    val nextTrack = activeQueue.getOrNull(nextIdx)
+                    if (nextTrack != null && nextTrack.provider == "youtube" && downloads[nextTrack.id] == null) {
+                        launch(Dispatchers.IO) {
+                            runCatching { catalog.resolveStreamUrl(nextTrack) }
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 if (requestId == playbackRequestId) {
                     statusBanner = "Could not play \"${track.title}\": ${e.message ?: "stream unavailable"}"
@@ -337,6 +386,13 @@ fun MyMusicApp() {
         val idx = list.indexOfFirst { it.id == currentTrack?.id }
         val prevIdx = if (idx <= 0) list.lastIndex else idx - 1
         playTrack(list[prevIdx], list)
+    }
+
+    SideEffect {
+        player.setTransportCallbacks(
+            onNext = { playNext() },
+            onPrevious = { playPrev() }
+        )
     }
 
     // Auto-advance or repeat when a track finishes naturally
@@ -433,9 +489,9 @@ fun MyMusicApp() {
                 ) { progress ->
                     downloadProgressMap = downloadProgressMap + (track.id to progress)
                 }
-                if (attempt.isFailure && track.provider == "youtube") {
-                    youtubeApi.invalidateStreamUrl(videoId)
-                    downloadUrl = youtubeApi.resolveAudioStreamUrl(videoId, forceRefresh = true)
+                if (attempt.isFailure && (track.provider == "youtube" || track.provider == "spotify")) {
+                    catalog.invalidateStreamUrl(track)
+                    downloadUrl = catalog.resolveStreamUrl(track, forceRefresh = true)
                     attempt = PlatformServices.downloadFile(
                         url = downloadUrl,
                         fileName = "${track.id}.$fileExt"

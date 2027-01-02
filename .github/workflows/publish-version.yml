@@ -83,9 +83,9 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
-      - name: Build signed debug APK
+      - name: Build signed release APK
         run: |
-          ./gradlew :androidApp:assembleDebug --no-daemon \
+          ./gradlew :androidApp:assembleRelease --no-daemon \
             -PappVersion="${{ needs.version.outputs.name }}" \
             -PappVersionCode="${{ needs.version.outputs.code }}"
 
@@ -93,7 +93,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-assets
-          cp androidApp/build/outputs/apk/debug/*.apk \
+          cp androidApp/build/outputs/apk/release/*.apk \
             "release-assets/MyMusic-${{ needs.version.outputs.name }}-android.apk"
 
       - name: Upload APK for publishing

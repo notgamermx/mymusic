@@ -52,12 +52,16 @@ actual class AudioPlayer {
     @Volatile
     private var playThread: Thread? = null
 
-    actual fun play(url: String) {
+    actual fun play(url: String, metadata: PlaybackMetadata?) {
         if (url.isBlank()) {
             _state.value = PlaybackState(volume = currentVolume, error = "No playable stream URL was provided")
             return
         }
         startPlayback(url = url, startPositionMs = 0L)
+    }
+
+    actual fun setTransportCallbacks(onNext: (() -> Unit)?, onPrevious: (() -> Unit)?) {
+        // Desktop player currently controls transport directly from the UI.
     }
 
     private fun startPlayback(url: String, startPositionMs: Long) {
